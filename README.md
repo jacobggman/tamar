@@ -10,6 +10,7 @@
 - **טיימר לימודים מדויק (`Date.now`)**: בחירה מהירה (30 דק׳, שעה, שעה וחצי, שעתיים, 3 שעות) או זמן מותאם אישית, טבעת התקדמות ומד שעות שהושלמו.
 - **עידוד קולי בעברית בכל שעה עגולה**: *"כל הכבוד! עברנו שעה, בואו נמשיך!"* — מנגנת הקלטה טבעית בקול נשי בעברית (`assets/hour-complete.mp3`) יחד עם צליל חגיגי נעים, עם גיבוי אוטומטי ל־`speechSynthesis` בעברית ובועת דיבור מונפשת.
 - **מצב הדגמה ובדיקה מיידית**: כפתור **"בדיקת עידוד שעה"** ומתג **"מצב הדגמה (20 שניות)"** להתנסות מיידית בלי לחכות שעה.
+- **מצב מסך מלא לווידאו (דסקטופ + אייפון)**: כפתור **`מסך מלא`** ישירות על גבי מסגרת הווידאו מרחיב את נועה למסך מלא מקצה לקצה (`100vw × 100dvh`) עם פס בקרה צף ומינימלי (`Escape` או `יציאה` לחזרה חלקה ללא עצירת הווידאו).
 - **שמירת מסך דלוק לאייפון ולמחשב**: Screen Wake Lock API עם חידוש אוטומטי בחזרה לטאב, בתוספת גיבוי וידאו שקט מוטמע (`playsInline muted loop`) לתאימות מקסימלית ב־iOS Safari.
 - **בחירת מלוות למידה (וידאו חי + אווטארים פוטוריאליסטיים)**: ברירת מחדל של **נועה (חי)** בווידאו אמיתי רציף עם דיבור טבעי מובנה בסיום כל שעה, לצד שני אווטארים פוטוריאליסטיים (**תמר** / **נועה**) — עם מעבר מיידי שנשמר אוטומטית וטבעות קול בזמן אמת (מיקרופון מקומי בדפדפן בלבד).
 - **מוכנה לסוכן AI קולי עתידי**: ארכיטקטורת `CompanionAgentAdapter` מוכנה לחיבור עתידי ל־Gemini Live, OpenAI Realtime או Pipecat.
@@ -30,6 +31,8 @@
 5. **Local Opt-In Microphone Mode & Future Agent Bridge**:
    - Real-time local Web Audio `AnalyserNode` + VAD (`useVoiceListener`) — audio never leaves the browser.
    - Typed `CompanionAgentAdapter` (`src/services/agentBridge.ts`) ready for future real-time conversational AI tutors.
+6. **Video-First Fullscreen Mode (`useFullscreenMode`)**:
+   - One-tap **`מסך מלא`** button directly on the video/companion corner expands the live video edge-to-edge (`100vw × 100dvh`, `object-cover`) with an ultra-minimal floating exit pill and slim translucent bottom timer bar (`HH:MM:SS`, Start/Pause, Test Praise, Mic, Mute): uses the native Fullscreen API on Desktop/Android (`fullscreenchange` + `Escape`) and full-viewport immersive mode on iPhone Safari with zero `<video>` unmount or playback reset.
 
 ---
 

@@ -53,6 +53,11 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+body.is-immersive-fullscreen {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 button,
 input {
   font-family: inherit;
@@ -191,13 +196,14 @@ input:focus-visible {
 .top-bar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .status-pill-btn {
   min-height: 44px;
-  padding: 0 13px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-pill);
@@ -206,10 +212,43 @@ input:focus-visible {
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   transition: background 180ms ease, border-color 180ms ease, color 180ms ease, transform 150ms ease;
+}
+
+.wake-pill-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 519px) {
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    font-size: 1.1rem;
+  }
+
+  .brand-title {
+    font-size: 1.05rem;
+  }
+
+  .brand-subtitle {
+    font-size: 0.72rem;
+  }
+
+  .top-bar-actions {
+    gap: 6px;
+  }
+
+  .wake-pill {
+    padding: 0 11px;
+    font-size: 0.76rem;
+    max-width: 162px;
+  }
 }
 
 .status-pill-btn:hover {
@@ -610,6 +649,49 @@ input:focus-visible {
 
 .video-unmute-pill:hover {
   background: rgba(34, 24, 58, 0.96);
+}
+
+/* Prominent translucent fullscreen pill button right on the video/avatar corner */
+.avatar-fullscreen-btn {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 6;
+  min-width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 236, 209, 0.28);
+  background: rgba(9, 13, 31, 0.68);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease, transform 130ms ease;
+}
+
+.avatar-fullscreen-btn.is-video-pill {
+  top: 10px;
+  left: 10px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+}
+
+.avatar-fullscreen-btn:hover {
+  background: rgba(20, 27, 58, 0.88);
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #fde68a;
+}
+
+.avatar-fullscreen-btn:active {
+  transform: scale(0.95);
 }
 
 /* Photorealistic Portrait Circular Frame */
@@ -1668,6 +1750,335 @@ input:focus-visible {
 
 .agent-feed-msg {
   color: var(--text-primary);
+}
+
+/* ===========================
+   Video-First Edge-to-Edge Fullscreen Mode
+   (Keeps <CompanionAvatar> & dual <video> mounted seamlessly with zero reset)
+   =========================== */
+
+.companion-panel.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  z-index: 60;
+  border-radius: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+  background: #060916;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+  overflow: hidden;
+}
+
+.companion-panel.is-fullscreen .avatar-selector,
+.companion-panel.is-fullscreen .listener-controls {
+  display: none;
+}
+
+/* Subtitle-style speech bubble perched cleanly above the slim bottom pill (never blocks face) */
+.companion-panel.is-fullscreen .speech-bubble-slot {
+  position: fixed;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 74px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100vw - 28px), 520px);
+  min-height: 0;
+  z-index: 66;
+  pointer-events: none;
+}
+
+.companion-panel.is-fullscreen .speech-bubble {
+  background: rgba(9, 13, 31, 0.78);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding: 9px 15px;
+}
+
+.companion-panel.is-fullscreen .speech-bubble::after {
+  display: none;
+}
+
+/* Fullscreen Photo Companion: centered large luminous portrait */
+.companion-panel.is-fullscreen .avatar-stage.is-photo {
+  width: min(82vw, 336px);
+  height: min(82vw, 336px);
+  margin: 0 0 24px;
+}
+
+@media (min-width: 768px), (orientation: landscape) {
+  .companion-panel.is-fullscreen .avatar-stage.is-photo {
+    width: min(56dvh, 420px);
+    height: min(56dvh, 420px);
+  }
+}
+
+/* Fullscreen Live Video: TRUE edge-to-edge 100vw × 100dvh video-call feel! */
+.companion-panel.is-fullscreen .avatar-stage.is-video {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  margin: 0;
+}
+
+.companion-panel.is-fullscreen .avatar-stage.is-video .avatar-frame {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: #060916;
+}
+
+.companion-panel.is-fullscreen .avatar-stage.is-video .avatar-video,
+.companion-panel.is-fullscreen .avatar-stage.is-video .avatar-video-poster {
+  object-fit: cover;
+  object-position: 48.5% 24%;
+}
+
+.companion-panel.is-fullscreen .avatar-stage.is-video .avatar-vignette {
+  border-radius: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 9, 22, 0.34) 0%,
+    rgba(6, 9, 22, 0) 18%,
+    rgba(6, 9, 22, 0) 76%,
+    rgba(6, 9, 22, 0.52) 100%
+  );
+  box-shadow: none;
+}
+
+/* Edge-glow border pulse for audio reactivity in edge-to-edge video fullscreen */
+.companion-panel.is-fullscreen .avatar-stage.is-video .sound-ring {
+  border-radius: 0;
+  inset: 0;
+  border-width: 0;
+  transform: none;
+}
+
+.companion-panel.is-fullscreen .avatar-stage.is-video .sound-ring-inner {
+  z-index: 5;
+  box-shadow: inset 0 0 calc(18px + var(--audio-level) * 56px) rgba(251, 191, 36, 0.42);
+  opacity: calc(0.12 + var(--audio-level) * 0.88);
+}
+
+.companion-panel.is-fullscreen .avatar-stage.is-video.mood-listening .sound-ring-inner,
+.companion-panel.is-fullscreen .avatar-stage.is-video.user-speaking .sound-ring-inner {
+  box-shadow: inset 0 0 calc(20px + var(--audio-level) * 60px) rgba(56, 189, 248, 0.55);
+}
+
+.companion-panel.is-fullscreen .avatar-stage.is-video .sound-ring-mid,
+.companion-panel.is-fullscreen .avatar-stage.is-video .sound-ring-outer {
+  display: none;
+}
+
+/* Subtle small live mood pill tucked cleanly near top-center in edge-to-edge video mode */
+.companion-panel.is-fullscreen .avatar-stage.is-video .avatar-mood-badge {
+  position: fixed;
+  top: calc(max(12px, env(safe-area-inset-top)) + 4px);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 64;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  background: rgba(9, 13, 31, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.companion-panel.is-fullscreen .avatar-stage.is-video .celebration-particles {
+  inset: 14% 6% 20%;
+}
+
+/* Top corner exit pill + tiny wake-lock dot */
+.fullscreen-top-hud {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  z-index: 65;
+  padding-top: max(12px, env(safe-area-inset-top));
+  padding-inline: max(12px, env(safe-area-inset-right), env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.fullscreen-top-hud > * {
+  pointer-events: auto;
+}
+
+.fullscreen-exit-btn {
+  min-height: 40px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 236, 209, 0.22);
+  background: rgba(9, 13, 31, 0.58);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+  transition: background 160ms ease, border-color 160ms ease, transform 130ms ease;
+}
+
+.fullscreen-exit-btn:hover {
+  background: rgba(20, 27, 58, 0.82);
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.fullscreen-exit-btn:active {
+  transform: scale(0.96);
+}
+
+.fullscreen-wake-dot-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 236, 209, 0.2);
+  background: rgba(9, 13, 31, 0.56);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.fullscreen-wake-dot-btn.is-active {
+  background: rgba(52, 211, 153, 0.22);
+  border-color: rgba(52, 211, 153, 0.52);
+  color: #a7f3d0;
+}
+
+/* Slim single-row translucent floating bottom pill (keeps >90% of video unobstructed) */
+.fullscreen-bottom-pill {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  width: min(calc(100vw - 20px), 470px);
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 236, 209, 0.18);
+  background: rgba(9, 13, 31, 0.66);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fullscreen-pill-clock {
+  font-family: var(--font-display);
+  font-size: clamp(1.08rem, 4.3vw, 1.38rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--text-primary);
+  padding-inline: 6px 2px;
+  flex-shrink: 0;
+}
+
+.fullscreen-pill-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fullscreen-pill-primary {
+  min-height: 40px;
+  padding: 0 13px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, #fbbf24 0%, #f97316 55%, #fb7185 100%);
+  color: #161024;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(249, 115, 22, 0.34);
+  transition: transform 130ms ease, filter 160ms ease;
+}
+
+.fullscreen-pill-primary:hover {
+  filter: brightness(1.06);
+}
+
+.fullscreen-pill-primary:active {
+  transform: scale(0.96);
+}
+
+.fullscreen-pill-primary.is-running {
+  background: rgba(38, 48, 92, 0.88);
+  color: var(--text-primary);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  box-shadow: none;
+}
+
+.fullscreen-pill-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 236, 209, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  display: grid;
+  place-items: center;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.fullscreen-pill-icon:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.fullscreen-pill-icon:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.fullscreen-pill-icon:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.fullscreen-pill-icon.is-praise {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+
+.fullscreen-pill-icon.is-mic-active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.56);
+  color: #e0f2fe;
+}
+
+.fullscreen-pill-icon.is-muted {
+  background: rgba(251, 113, 133, 0.2);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
 }
 
 /* ===========================

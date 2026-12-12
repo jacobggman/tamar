@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Mic, MicOff, Sparkles, Video, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Mic, MicOff, Sparkles, Video, Volume2, VolumeX } from 'lucide-react';
 import { preloadImage } from '../services/assetManifest';
 import type { AvatarPreset, CompanionMood } from '../types/companion';
 
@@ -49,6 +49,8 @@ export interface CompanionAvatarProps {
   onSelectAvatar: (avatarId: string) => void;
   audioLevel: number;
   soundMuted: boolean;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   isMicActive: boolean;
   isUserSpeaking: boolean;
   isTamarSpeaking: boolean;
@@ -235,6 +237,8 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
       onSelectAvatar,
       audioLevel,
       soundMuted,
+      isFullscreen,
+      onToggleFullscreen,
       isMicActive,
       isUserSpeaking,
       isTamarSpeaking,
@@ -576,8 +580,11 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
     const visiblePhotoPresets = photoPresets.length > 0 ? photoPresets : [activeAvatar];
 
     return (
-      <section className={`companion-panel mood-${mood}`} aria-label={`${companionName} מלוות הלמידה`}>
-        {/* Floating Hebrew speech bubble */}
+      <section
+        className={`companion-panel mood-${mood} ${isFullscreen ? 'is-fullscreen' : ''}`}
+        aria-label={`${companionName} מלוות הלמידה`}
+      >
+        {/* Floating Hebrew speech bubble (subtitle-style & active-only in fullscreen) */}
         <div
           className={`speech-bubble-slot ${speechBubbleText ? 'is-visible' : ''} ${
             mood === 'celebrating' ? 'is-celebrating' : ''
@@ -762,6 +769,20 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
               <div className="avatar-vignette" aria-hidden="true" />
             </div>
           </div>
+
+          {/* Prominent translucent fullscreen button directly on the video/avatar frame corner */}
+          {!isFullscreen && (
+            <button
+              type="button"
+              className={`avatar-fullscreen-btn ${isVideoMode ? 'is-video-pill' : ''}`}
+              onClick={onToggleFullscreen}
+              aria-label="מסך מלא"
+              title="מסך מלא"
+            >
+              <Maximize2 size={15} aria-hidden="true" />
+              {isVideoMode && <span>מסך מלא</span>}
+            </button>
+          )}
 
           {/* Status badge anchored below the frame */}
           <div className={`avatar-mood-badge mood-${mood}`}>

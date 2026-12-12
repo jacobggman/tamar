@@ -1,14 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MoonStar, SunMedium, Volume2, VolumeX } from 'lucide-react';
+import {
+  Mic,
+  MicOff,
+  Minimize2,
+  MoonStar,
+  Pause,
+  Play,
+  Sparkles,
+  SunMedium,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { AgentLogPanel } from './components/AgentLogPanel';
 import {
   CompanionAvatar,
   type CompanionAvatarHandle,
 } from './components/CompanionAvatar';
 import { StudyTimerCard } from './components/StudyTimerCard';
+import { useFullscreenMode } from './hooks/useFullscreenMode';
 import { useStudyTimer } from './hooks/useStudyTimer';
 import { useVoiceListener } from './hooks/useVoiceListener';
 import { useWakeLock } from './hooks/useWakeLock';
+import { formatClock } from './utils/formatTime';
 import { LocalStubCompanionAgent } from './services/agentBridge';
 import {
   DEFAULT_AVATAR_PRESET,
@@ -294,6 +307,7 @@ export function App() {
   }, []);
 
   const voiceListener = useVoiceListener(handleMicAudioSample);
+  const fullscreen = useFullscreenMode();
 
   useEffect(() => {
     return () => {
@@ -444,18 +458,40 @@ export function App() {
     if (!showDefaultGreeting) {
       return customBubbleText;
     }
+    // Keep fullscreen video 90%+ unobstructed until she actively speaks/celebrates
+    if (fullscreen.isFullscreen) {
+      return null;
+    }
     if (!manifestLoaded) {
       return 'מוכנה ללמוד איתך — לחץ "התחל" ונצא לדרך.';
     }
     const spokenName = cleanCompanionName(activeAvatar.name);
     return `היי! אני ${spokenName}. מוכנה ללמוד איתך — לחץ "התחל" ונצא לדרך.`;
-  }, [showDefaultGreeting, customBubbleText, manifestLoaded, activeAvatar.name]);
+  }, [
+    showDefaultGreeting,
+    customBubbleText,
+    fullscreen.isFullscreen,
+    manifestLoaded,
+    activeAvatar.name,
+  ]);
 
   const reactiveAudioLevel = Math.max(voiceListener.audioLevel, speakingLevel);
   const displayedCompletedHours = Math.max(timer.totalCompletedHours, timer.sessionCompletedHours);
+  const isTimerRunning = timer.status === 'running';
+  const isTimerPaused = timer.status === 'paused';
+
+  const handleFullscreenPrimaryTimerAction = useCallback(() => {
+    if (isTimerRunning) {
+      handlePause();
+    } else if (isTimerPaused) {
+      handleResume();
+    } else {
+      handleStart();
+    }
+  }, [isTimerRunning, isTimerPaused, handlePause, handleResume, handleStart]);
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${fullscreen.isFullscreen ? 'is-fullscreen-mode' : ''}`}>
       <div className="ambient-backdrop" aria-hidden="true">
         <span className="ambient-orb orb-warm" />
         <span className="ambient-orb orb-coral" />
@@ -489,7 +525,7 @@ export function App() {
             ) : (
               <MoonStar size={15} aria-hidden="true" />
             )}
-            <span>{wakeLock.statusLabel}</span>
+            <span className="wake-pill-text">{wakeLock.statusLabel}</span>
           </button>
 
           <button
@@ -519,6 +555,8 @@ export function App() {
             onSelectAvatar={handleSelectAvatar}
             audioLevel={reactiveAudioLevel}
             soundMuted={soundMuted}
+            isFullscreen={fullscreen.isFullscreen}
+            onToggleFullscreen={fullscreen.toggleFullscreen}
             isMicActive={voiceListener.isListening}
             isUserSpeaking={voiceListener.isUserSpeaking}
             isTamarSpeaking={isTamarSpeaking}
@@ -552,6 +590,118 @@ export function App() {
 
         <AgentLogPanel entries={feedEntries} agentMode="local-stub" />
       </main>
+
+      {/* Ultra-minimal translucent floating overlays in Video Fullscreen Mode */}
+      {fullscreen.isFullscreen && (
+        <>
+          <div className="fullscreen-top-hud" role="toolbar" aria-label="פקדי מסך מלא">
+            <button
+              type="button"
+              className="fullscreen-exit-btn"
+              onClick={fullscreen.exitFullscreen}
+              aria-label="יציאה ממסך מלא"
+              title="יציאה ממסך מלא (Esc)"
+            >
+              <Minimize2 size={15} aria-hidden="true" />
+              <span>יציאה</span>
+            </button>
+
+            <button
+              type="button"
+              className={`fullscreen-wake-dot-btn ${wakeLock.isActive ? 'is-active' : ''}`}
+              onClick={handleToggleKeepAwake}
+              aria-pressed={keepAwakeEnabled}
+              aria-label={wakeLock.statusLabel}
+              title={wakeLock.detailLabel}
+            >
+              {keepAwakeEnabled ? (
+                <SunMedium size={15} aria-hidden="true" />
+              ) : (
+                <MoonStar size={15} aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          <div className="fullscreen-bottom-pill" role="region" aria-label="שליטה בטיימר במסך מלא">
+            <div
+              className="fullscreen-pill-clock tabular-clock"
+              dir="ltr"
+              aria-label={`זמן נותר ${formatClock(timer.remainingMs)}`}
+            >
+              {formatClock(timer.remainingMs)}
+            </div>
+
+            <div className="fullscreen-pill-actions">
+              <button
+                type="button"
+                className={`fullscreen-pill-primary ${isTimerRunning ? 'is-running' : ''}`}
+                onClick={handleFullscreenPrimaryTimerAction}
+                aria-label={isTimerRunning ? 'השהה' : isTimerPaused ? 'המשך' : 'התחל'}
+              >
+                {isTimerRunning ? (
+                  <>
+                    <Pause size={16} aria-hidden="true" />
+                    <span>השהה</span>
+                  </>
+                ) : isTimerPaused ? (
+                  <>
+                    <Play size={16} aria-hidden="true" />
+                    <span>המשך</span>
+                  </>
+                ) : (
+                  <>
+                    <Play size={16} aria-hidden="true" />
+                    <span>התחל</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="fullscreen-pill-icon is-praise"
+                onClick={handleTestHourlyPraise}
+                aria-label="בדיקת עידוד שעה"
+                title="בדיקת עידוד שעה"
+              >
+                <Sparkles size={16} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className={`fullscreen-pill-icon ${voiceListener.isListening ? 'is-mic-active' : ''}`}
+                onClick={() => {
+                  hebrewVoice.unlockAudio();
+                  void voiceListener.toggleListening();
+                }}
+                disabled={!voiceListener.isSupported}
+                aria-pressed={voiceListener.isListening}
+                aria-label={voiceListener.isListening ? 'כיבוי מצב האזנה' : 'הפעלת מצב האזנה'}
+                title={voiceListener.isListening ? 'מצב האזנה פעיל' : 'מצב האזנה'}
+              >
+                {voiceListener.isListening ? (
+                  <Mic size={16} aria-hidden="true" />
+                ) : (
+                  <MicOff size={16} aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                className={`fullscreen-pill-icon ${soundMuted ? 'is-muted' : ''}`}
+                onClick={handleToggleSound}
+                aria-label={soundMuted ? 'בטל השתקת קול' : 'השתק קול'}
+                title={soundMuted ? 'הקול מושתק' : 'עידוד קולי פעיל'}
+              >
+                {soundMuted ? (
+                  <VolumeX size={16} aria-hidden="true" />
+                ) : (
+                  <Volume2 size={16} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
