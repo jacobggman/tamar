@@ -1,0 +1,21 @@
+{
+  "name": "תמר — מלוות הלמידה שלך",
+  "short_name": "תמר",
+  "description": "מלוות למידה חכמה בעברית עם טיימר, עידוד קולי כל שעה, שמירת מסך דלוק ואווטאר מקשיב.",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d1124",
+  "theme_color": "#0d1124",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

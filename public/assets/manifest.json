@@ -1,0 +1,24 @@
+{
+  "idle": "assets/avatar-idle.jpg",
+  "listening": "assets/avatar-listening.jpg",
+  "celebrating": "assets/avatar-celebrating.jpg",
+  "hourCompleteAudio": "assets/hour-complete.mp3",
+  "avatars": [
+    {
+      "id": "tamar",
+      "name": "תמר",
+      "subtitle": "קלאסית עם אוזניות",
+      "idle": "assets/avatar-idle.jpg",
+      "listening": "assets/avatar-listening.jpg",
+      "celebrating": "assets/avatar-celebrating.jpg"
+    },
+    {
+      "id": "noa",
+      "name": "נועה",
+      "subtitle": "חברת לימודים",
+      "idle": "assets/avatar2-idle.jpg",
+      "listening": "assets/avatar2-listening.jpg",
+      "celebrating": "assets/avatar2-celebrating.jpg"
+    }
+  ]
+}
