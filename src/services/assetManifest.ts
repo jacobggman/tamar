@@ -2,6 +2,7 @@ import type { AssetManifest, AvatarPreset } from '../types/companion';
 
 export const DEFAULT_AVATAR_PRESET: AvatarPreset = {
   id: 'tamar',
+  type: 'photo',
   name: 'תמר',
   subtitle: 'קלאסית עם אוזניות',
   idle: null,
@@ -39,13 +40,31 @@ export function resolveAssetUrl(rawPath: string | null | undefined): string | nu
   return `./${cleaned}`;
 }
 
+function sanitizeAspectRatio(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') {
+    return undefined;
+  }
+  const trimmed = raw.trim().replace(':', '/');
+  if (/^\d+(\.\d+)?\s*\/\s*\d+(\.\d+)?$/.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 interface RawAvatarPreset {
   id?: unknown;
+  type?: unknown;
   name?: unknown;
   subtitle?: unknown;
   idle?: unknown;
   listening?: unknown;
   celebrating?: unknown;
+  idleVideo?: unknown;
+  celebratingVideo?: unknown;
+  poster?: unknown;
+  aspectRatio?: unknown;
+  objectPosition?: unknown;
+  hasBuiltInAudio?: unknown;
 }
 
 interface RawAssetManifest {
@@ -72,13 +91,43 @@ function normalizeAvatarPreset(raw: RawAvatarPreset, index: number): AvatarPrese
   const subtitle =
     typeof raw.subtitle === 'string' && raw.subtitle.trim() ? raw.subtitle.trim() : undefined;
 
+  const idleVideo = resolveAssetUrl(typeof raw.idleVideo === 'string' ? raw.idleVideo : null);
+  const celebratingVideo = resolveAssetUrl(
+    typeof raw.celebratingVideo === 'string' ? raw.celebratingVideo : null,
+  );
+  const poster = resolveAssetUrl(typeof raw.poster === 'string' ? raw.poster : null);
+
+  const isVideo = raw.type === 'video' || Boolean(idleVideo || celebratingVideo);
+
+  const idle = resolveAssetUrl(typeof raw.idle === 'string' ? raw.idle : null) ?? poster;
+  const listening = resolveAssetUrl(typeof raw.listening === 'string' ? raw.listening : null) ?? poster;
+  const celebrating =
+    resolveAssetUrl(typeof raw.celebrating === 'string' ? raw.celebrating : null) ?? poster;
+
+  const hasBuiltInAudio =
+    typeof raw.hasBuiltInAudio === 'boolean'
+      ? raw.hasBuiltInAudio
+      : isVideo && Boolean(celebratingVideo);
+
+  const objectPosition =
+    typeof raw.objectPosition === 'string' && raw.objectPosition.trim()
+      ? raw.objectPosition.trim()
+      : undefined;
+
   return {
     id,
+    type: isVideo ? 'video' : 'photo',
     name,
     subtitle,
-    idle: resolveAssetUrl(typeof raw.idle === 'string' ? raw.idle : null),
-    listening: resolveAssetUrl(typeof raw.listening === 'string' ? raw.listening : null),
-    celebrating: resolveAssetUrl(typeof raw.celebrating === 'string' ? raw.celebrating : null),
+    idle,
+    listening,
+    celebrating,
+    idleVideo,
+    celebratingVideo,
+    poster: poster ?? idle,
+    aspectRatio: sanitizeAspectRatio(raw.aspectRatio),
+    objectPosition,
+    hasBuiltInAudio,
   };
 }
 
@@ -118,6 +167,7 @@ export async function loadAssetManifest(): Promise<AssetManifest> {
         : [
             {
               id: 'tamar',
+              type: 'photo',
               name: 'תמר',
               subtitle: 'קלאסית עם אוזניות',
               idle: topIdle,

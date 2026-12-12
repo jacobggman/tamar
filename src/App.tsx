@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MoonStar, SunMedium, Volume2, VolumeX } from 'lucide-react';
 import { AgentLogPanel } from './components/AgentLogPanel';
-import { CompanionAvatar } from './components/CompanionAvatar';
+import {
+  CompanionAvatar,
+  type CompanionAvatarHandle,
+} from './components/CompanionAvatar';
 import { StudyTimerCard } from './components/StudyTimerCard';
 import { useStudyTimer } from './hooks/useStudyTimer';
 import { useVoiceListener } from './hooks/useVoiceListener';
@@ -13,7 +16,7 @@ import {
   loadAssetManifest,
   preloadImage,
 } from './services/assetManifest';
-import { hebrewVoice } from './services/hebrewVoice';
+import { buildHourlyPhrase, hebrewVoice } from './services/hebrewVoice';
 import type {
   AgentFeedback,
   AssetManifest,
@@ -23,16 +26,22 @@ import type {
 } from './types/companion';
 
 const CELEBRATION_DURATION_MS = 6800;
-const STORAGE_KEY_SELECTED_AVATAR = 'tamar_selected_avatar_v1';
+// Bumped to v2 so returning users default to the new live video companion (first entry in manifest.avatars)
+const STORAGE_KEY_SELECTED_AVATAR = 'tamar_selected_avatar_v2';
 
-function readStoredAvatarId(): string {
+function cleanCompanionName(rawName: string | undefined): string {
+  const cleaned = (rawName || 'תמר').replace(/\s*\(חי\)\s*/g, '').trim();
+  return cleaned || 'תמר';
+}
+
+function readStoredAvatarId(): string | null {
   if (typeof window === 'undefined') {
-    return DEFAULT_AVATAR_PRESET.id;
+    return null;
   }
   try {
-    return window.localStorage.getItem(STORAGE_KEY_SELECTED_AVATAR) || DEFAULT_AVATAR_PRESET.id;
+    return window.localStorage.getItem(STORAGE_KEY_SELECTED_AVATAR);
   } catch {
-    return DEFAULT_AVATAR_PRESET.id;
+    return null;
   }
 }
 
@@ -50,7 +59,9 @@ function saveStoredAvatarId(id: string): void {
 export function App() {
   const [manifest, setManifest] = useState<AssetManifest>(EMPTY_MANIFEST);
   const [manifestLoaded, setManifestLoaded] = useState(false);
-  const [selectedAvatarId, setSelectedAvatarId] = useState<string>(() => readStoredAvatarId());
+  const [selectedAvatarId, setSelectedAvatarId] = useState<string | null>(() =>
+    readStoredAvatarId(),
+  );
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(true);
   const [soundMuted, setSoundMuted] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
@@ -62,6 +73,7 @@ export function App() {
   const [showDefaultGreeting, setShowDefaultGreeting] = useState(true);
   const [feedEntries, setFeedEntries] = useState<AgentFeedback[]>([]);
 
+  const avatarHandleRef = useRef<CompanionAvatarHandle | null>(null);
   const agentRef = useRef<LocalStubCompanionAgent | null>(null);
   const celebrationTimeoutRef = useRef<number>(0);
   const bubbleTimeoutRef = useRef<number>(0);
@@ -71,7 +83,7 @@ export function App() {
     soundMutedRef.current = soundMuted;
   }, [soundMuted]);
 
-  // Load dynamic assets manifest (multiple photorealistic companion portraits + Hebrew voice MP3)
+  // Load dynamic assets manifest (live video companion + photorealistic portraits + Hebrew MP3)
   useEffect(() => {
     let active = true;
     void loadAssetManifest().then((loaded) => {
@@ -82,12 +94,11 @@ export function App() {
       setManifestLoaded(true);
       hebrewVoice.setHourCompleteAudioUrl(loaded.hourCompleteAudio);
 
-      // Warm image cache for all configured avatar presets so switching & mood crossfades are instant
-      const urls: Array<string | null> = [];
+      const urls: Array<string | null | undefined> = [];
       for (const preset of loaded.avatars) {
-        urls.push(preset.idle, preset.listening, preset.celebrating);
+        urls.push(preset.poster, preset.idle, preset.listening, preset.celebrating);
       }
-      void Promise.all(urls.map((url) => preloadImage(url)));
+      void Promise.all(urls.map((url) => preloadImage(url ?? null)));
     });
 
     return () => {
@@ -100,8 +111,19 @@ export function App() {
     if (!list.length) {
       return DEFAULT_AVATAR_PRESET;
     }
-    return list.find((preset) => preset.id === selectedAvatarId) ?? list[0];
+    if (selectedAvatarId) {
+      const matched = list.find((preset) => preset.id === selectedAvatarId);
+      if (matched) {
+        return matched;
+      }
+    }
+    return list[0];
   }, [manifest.avatars, selectedAvatarId]);
+
+  const activeAvatarRef = useRef<AvatarPreset>(activeAvatar);
+  useEffect(() => {
+    activeAvatarRef.current = activeAvatar;
+  }, [activeAvatar]);
 
   // Connect Tamar's agent bridge adapter (local stub today, pluggable realtime AI agent tomorrow)
   useEffect(() => {
@@ -146,14 +168,77 @@ export function App() {
     (event: MilestoneEvent) => {
       if (celebrationTimeoutRef.current) {
         window.clearTimeout(celebrationTimeoutRef.current);
+        celebrationTimeoutRef.current = 0;
       }
 
+      const currentAvatar = activeAvatarRef.current;
+      const shouldUseBuiltInVideoAudio =
+        currentAvatar.type === 'video' &&
+        Boolean(currentAvatar.celebratingVideo) &&
+        Boolean(currentAvatar.hasBuiltInAudio) &&
+        !(event.isSessionComplete && event.hourNumber <= 0);
+
+      void agentRef.current?.onMilestone(event);
+
+      const phrase = buildHourlyPhrase({
+        hourNumber: event.hourNumber,
+        isTest: event.isTest,
+        isSessionComplete: event.isSessionComplete,
+      });
+
+      if (shouldUseBuiltInVideoAudio && avatarHandleRef.current) {
+        // Stop any external voice synth so there is NEVER double audio over the real video!
+        hebrewVoice.stopSpeaking();
+        setIsCelebrating(true);
+        showBubbleTemporarily(phrase, 16_000);
+
+        void avatarHandleRef.current
+          .playCelebrationVideo({
+            muted: soundMutedRef.current,
+            onSpeakingStart: () => setIsTamarSpeaking(true),
+            onSpeakingLevel: (level) => setSpeakingLevel(level),
+            onEnded: () => {
+              setIsTamarSpeaking(false);
+              setSpeakingLevel(0);
+              setIsCelebrating(false);
+              showBubbleTemporarily(phrase, 2400);
+            },
+          })
+          .then((videoResult) => {
+            if (videoResult.started) {
+              return;
+            }
+            // Graceful fallback to hebrewVoice if video failed to load or play
+            celebrationTimeoutRef.current = window.setTimeout(() => {
+              setIsCelebrating(false);
+            }, CELEBRATION_DURATION_MS);
+
+            void hebrewVoice
+              .speakHourlyEncouragement({
+                hourNumber: event.hourNumber,
+                isDemo: event.isDemo,
+                isTest: event.isTest,
+                isSessionComplete: event.isSessionComplete,
+                muted: soundMutedRef.current,
+                onSpeakingStart: () => setIsTamarSpeaking(true),
+                onSpeakingLevel: (level) => setSpeakingLevel(level),
+                onSpeakingEnd: () => {
+                  setIsTamarSpeaking(false);
+                  setSpeakingLevel(0);
+                },
+              })
+              .then((result) => {
+                showBubbleTemporarily(result.phrase, CELEBRATION_DURATION_MS + 1400);
+              });
+          });
+        return;
+      }
+
+      // Photo companion (or non-hourly sub-hour session completion): chime + Hebrew voice clip
       setIsCelebrating(true);
       celebrationTimeoutRef.current = window.setTimeout(() => {
         setIsCelebrating(false);
       }, CELEBRATION_DURATION_MS);
-
-      void agentRef.current?.onMilestone(event);
 
       void hebrewVoice
         .speakHourlyEncouragement({
@@ -178,8 +263,6 @@ export function App() {
 
   const handleSessionComplete = useCallback(
     (info: { elapsedMs: number; hitHourBoundary: boolean }) => {
-      // If the countdown finished on a full-hour mark (e.g., 60 min), the hourly milestone
-      // celebration already fired with "כל הכבוד! עברנו שעה, בואו נמשיך!" — avoid doubling.
       if (info.hitHourBoundary) {
         return;
       }
@@ -212,7 +295,6 @@ export function App() {
 
   const voiceListener = useVoiceListener(handleMicAudioSample);
 
-  // Clean up pending timers & voice on unmount
   useEffect(() => {
     return () => {
       if (celebrationTimeoutRef.current) {
@@ -225,9 +307,10 @@ export function App() {
     };
   }, []);
 
-  // User-gesture-coupled controls (critical for iOS Safari audio unlock + Wake Lock fallback)
+  // User-gesture-coupled controls (critical for iOS Safari audio + celebration video + Wake Lock unlock)
   const handleStart = useCallback(() => {
     hebrewVoice.unlockAudio();
+    avatarHandleRef.current?.primeCelebrationVideo();
     if (keepAwakeEnabled) {
       wakeLock.activateFromGesture();
     }
@@ -237,6 +320,7 @@ export function App() {
 
   const handleResume = useCallback(() => {
     hebrewVoice.unlockAudio();
+    avatarHandleRef.current?.primeCelebrationVideo();
     if (keepAwakeEnabled) {
       wakeLock.activateFromGesture();
     }
@@ -253,6 +337,11 @@ export function App() {
     timer.reset();
     wakeLock.deactivate();
     hebrewVoice.stopSpeaking();
+    avatarHandleRef.current?.stopCelebrationVideo();
+    if (celebrationTimeoutRef.current) {
+      window.clearTimeout(celebrationTimeoutRef.current);
+      celebrationTimeoutRef.current = 0;
+    }
     setIsCelebrating(false);
     setIsTamarSpeaking(false);
     setSpeakingLevel(0);
@@ -286,6 +375,8 @@ export function App() {
   }, []);
 
   const handleTestHourlyPraise = useCallback(() => {
+    // Unlock audio context synchronously, then start celebration directly inside user tap
+    // (for video companion, playCelebrationVideo() plays unmuted immediately inside this gesture!)
     hebrewVoice.unlockAudio();
     triggerEncouragement({
       hourNumber: Math.max(1, timer.sessionCompletedHours + 1),
@@ -297,6 +388,7 @@ export function App() {
 
   const handleToggleDemoMode = useCallback(() => {
     hebrewVoice.unlockAudio();
+    avatarHandleRef.current?.primeCelebrationVideo();
     setDemoMode((prev) => {
       const next = !prev;
       showBubbleTemporarily(
@@ -311,11 +403,22 @@ export function App() {
 
   const handleSelectAvatar = useCallback(
     (avatarId: string) => {
+      hebrewVoice.stopSpeaking();
+      avatarHandleRef.current?.stopCelebrationVideo();
+      if (celebrationTimeoutRef.current) {
+        window.clearTimeout(celebrationTimeoutRef.current);
+        celebrationTimeoutRef.current = 0;
+      }
+      setIsCelebrating(false);
+      setIsTamarSpeaking(false);
+      setSpeakingLevel(0);
+
       setSelectedAvatarId(avatarId);
       saveStoredAvatarId(avatarId);
       const chosen = manifest.avatars.find((preset) => preset.id === avatarId);
       if (chosen) {
-        showBubbleTemporarily(`היי! אני ${chosen.name}. מוכנה ללמוד איתך!`, 3400);
+        const spokenName = cleanCompanionName(chosen.name);
+        showBubbleTemporarily(`היי! אני ${spokenName}. מוכנה ללמוד איתך!`, 3400);
       }
     },
     [manifest.avatars, showBubbleTemporarily],
@@ -341,11 +444,12 @@ export function App() {
     if (!showDefaultGreeting) {
       return customBubbleText;
     }
-    if (!manifestLoaded && selectedAvatarId !== DEFAULT_AVATAR_PRESET.id) {
+    if (!manifestLoaded) {
       return 'מוכנה ללמוד איתך — לחץ "התחל" ונצא לדרך.';
     }
-    return `היי! אני ${activeAvatar.name}. מוכנה ללמוד איתך — לחץ "התחל" ונצא לדרך.`;
-  }, [showDefaultGreeting, customBubbleText, manifestLoaded, selectedAvatarId, activeAvatar.name]);
+    const spokenName = cleanCompanionName(activeAvatar.name);
+    return `היי! אני ${spokenName}. מוכנה ללמוד איתך — לחץ "התחל" ונצא לדרך.`;
+  }, [showDefaultGreeting, customBubbleText, manifestLoaded, activeAvatar.name]);
 
   const reactiveAudioLevel = Math.max(voiceListener.audioLevel, speakingLevel);
   const displayedCompletedHours = Math.max(timer.totalCompletedHours, timer.sessionCompletedHours);
@@ -408,11 +512,13 @@ export function App() {
       <main className="main-workspace">
         <div className="hero-grid">
           <CompanionAvatar
+            ref={avatarHandleRef}
             mood={companionMood}
             activeAvatar={activeAvatar}
             avatars={manifest.avatars}
             onSelectAvatar={handleSelectAvatar}
             audioLevel={reactiveAudioLevel}
+            soundMuted={soundMuted}
             isMicActive={voiceListener.isListening}
             isUserSpeaking={voiceListener.isUserSpeaking}
             isTamarSpeaking={isTamarSpeaking}

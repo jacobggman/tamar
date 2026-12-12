@@ -5,7 +5,22 @@
   "hourCompleteAudio": "assets/hour-complete.mp3",
   "avatars": [
     {
+      "id": "live-video",
+      "type": "video",
+      "name": "נועה (חי)",
+      "subtitle": "וידאו חי עם קול",
+      "idle": "assets/video-poster.jpg",
+      "listening": "assets/video-poster.jpg",
+      "celebrating": "assets/video-poster.jpg",
+      "poster": "assets/video-poster.jpg",
+      "idleVideo": "assets/video-idle.mp4",
+      "celebratingVideo": "assets/video-celebrating.mp4",
+      "aspectRatio": "16/9",
+      "hasBuiltInAudio": true
+    },
+    {
       "id": "tamar",
+      "type": "image",
       "name": "תמר",
       "subtitle": "קלאסית עם אוזניות",
       "idle": "assets/avatar-idle.jpg",
@@ -14,6 +29,7 @@
     },
     {
       "id": "noa",
+      "type": "image",
       "name": "נועה",
       "subtitle": "חברת לימודים",
       "idle": "assets/avatar2-idle.jpg",

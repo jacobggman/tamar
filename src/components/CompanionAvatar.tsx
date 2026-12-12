@@ -1,8 +1,46 @@
 import type { CSSProperties } from 'react';
-import { useEffect, useState } from 'react';
-import { Mic, MicOff, Sparkles, Volume2 } from 'lucide-react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
+import { Mic, MicOff, Sparkles, Video, Volume2, VolumeX } from 'lucide-react';
 import { preloadImage } from '../services/assetManifest';
 import type { AvatarPreset, CompanionMood } from '../types/companion';
+
+export interface PlayCelebrationVideoOptions {
+  muted: boolean;
+  onSpeakingStart?: () => void;
+  onSpeakingLevel?: (level: number) => void;
+  onEnded?: () => void;
+}
+
+export interface PlayCelebrationVideoResult {
+  started: boolean;
+  mutedFallback: boolean;
+}
+
+export interface CompanionAvatarHandle {
+  /**
+   * Call synchronously inside Start / Resume click handlers so iOS Safari unlocks
+   * the celebrating <video> element for unmuted playback 60 minutes later and starts
+   * idle looping playback if Low Power Mode paused autoplay.
+   */
+  primeCelebrationVideo: () => void;
+  /**
+   * Starts the real celebrating video with built-in audio, staying visible until onEnded.
+   */
+  playCelebrationVideo: (
+    options: PlayCelebrationVideoOptions,
+  ) => Promise<PlayCelebrationVideoResult>;
+  /**
+   * Stops any active celebrating video cleanly and fades back to idle video.
+   */
+  stopCelebrationVideo: () => void;
+}
 
 export interface CompanionAvatarProps {
   mood: CompanionMood;
@@ -10,6 +48,7 @@ export interface CompanionAvatarProps {
   avatars: AvatarPreset[];
   onSelectAvatar: (avatarId: string) => void;
   audioLevel: number;
+  soundMuted: boolean;
   isMicActive: boolean;
   isUserSpeaking: boolean;
   isTamarSpeaking: boolean;
@@ -33,6 +72,18 @@ function getMoodLabel(mood: CompanionMood, isMicActive: boolean, isUserSpeaking:
     default:
       return isMicActive ? 'מוכנה ומקשיבה לך' : 'מוכנה ללמוד';
   }
+}
+
+function formatSpokenCompanionName(rawName: string | undefined): string {
+  const cleaned = (rawName || 'תמר').replace(/\s*\(חי\)\s*/g, '').trim();
+  return cleaned || 'תמר';
+}
+
+function isSquareAspect(aspectRatio?: string): boolean {
+  if (!aspectRatio) return false;
+  const parts = aspectRatio.split('/').map((n) => Number.parseFloat(n.trim()));
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  return Math.abs(parts[0] / parts[1] - 1) < 0.08;
 }
 
 function FallbackCompanionPortrait({ mood, name }: { mood: CompanionMood; name: string }) {
@@ -175,294 +226,656 @@ function FallbackCompanionPortrait({ mood, name }: { mood: CompanionMood; name: 
   );
 }
 
-export function CompanionAvatar({
-  mood,
-  activeAvatar,
-  avatars,
-  onSelectAvatar,
-  audioLevel,
-  isMicActive,
-  isUserSpeaking,
-  isTamarSpeaking,
-  speechBubbleText,
-  micError,
-  micSupported,
-  onToggleMic,
-}: CompanionAvatarProps) {
-  // Track loaded/failed state by URL so switching between avatars is instant with zero flicker
-  const [loadedUrls, setLoadedUrls] = useState<Record<string, boolean>>({});
-  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatarProps>(
+  function CompanionAvatar(
+    {
+      mood,
+      activeAvatar,
+      avatars,
+      onSelectAvatar,
+      audioLevel,
+      soundMuted,
+      isMicActive,
+      isUserSpeaking,
+      isTamarSpeaking,
+      speechBubbleText,
+      micError,
+      micSupported,
+      onToggleMic,
+    },
+    ref,
+  ) {
+    // Track loaded/failed state by URL so switching between avatars is instant with zero flicker
+    const [loadedUrls, setLoadedUrls] = useState<Record<string, boolean>>({});
+    const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
 
-  // Preload active avatar's 3 portrait states + selector thumbnails cleanly
-  useEffect(() => {
-    let cancelled = false;
+    // Dual-video companion state
+    const [isCelebrationVideoActive, setIsCelebrationVideoActive] = useState(false);
+    const [needsTapToUnmute, setNeedsTapToUnmute] = useState(false);
 
-    const urlsToWarm = new Set<string>();
-    if (activeAvatar.idle) urlsToWarm.add(activeAvatar.idle);
-    if (activeAvatar.listening) urlsToWarm.add(activeAvatar.listening);
-    if (activeAvatar.celebrating) urlsToWarm.add(activeAvatar.celebrating);
-    for (const preset of avatars) {
-      if (preset.idle) urlsToWarm.add(preset.idle);
-    }
+    const idleVideoRef = useRef<HTMLVideoElement | null>(null);
+    const celebratingVideoRef = useRef<HTMLVideoElement | null>(null);
+    const celebrationActiveRef = useRef(false);
+    const celebrationGuardTimerRef = useRef(0);
+    const celebrationPulseTimerRef = useRef(0);
+    const celebrationCallbacksRef = useRef<{
+      onSpeakingLevel?: (level: number) => void;
+      onEnded?: () => void;
+    }>({});
 
-    for (const url of urlsToWarm) {
-      void preloadImage(url).then((ok) => {
-        if (cancelled) {
-          return;
+    const isVideoMode =
+      activeAvatar.type === 'video' &&
+      Boolean(activeAvatar.idleVideo || activeAvatar.celebratingVideo);
+
+    const clearCelebrationTimers = useCallback(() => {
+      if (celebrationGuardTimerRef.current) {
+        window.clearTimeout(celebrationGuardTimerRef.current);
+        celebrationGuardTimerRef.current = 0;
+      }
+      if (celebrationPulseTimerRef.current) {
+        window.clearInterval(celebrationPulseTimerRef.current);
+        celebrationPulseTimerRef.current = 0;
+      }
+    }, []);
+
+    const finishCelebrationPlayback = useCallback(
+      (notifyEnded: boolean) => {
+        clearCelebrationTimers();
+        const wasActive = celebrationActiveRef.current;
+        celebrationActiveRef.current = false;
+        setIsCelebrationVideoActive(false);
+        setNeedsTapToUnmute(false);
+
+        const celebVideo = celebratingVideoRef.current;
+        if (celebVideo) {
+          try {
+            celebVideo.pause();
+            celebVideo.currentTime = 0;
+          } catch {
+            // Ignore seek/pause errors during teardown
+          }
         }
-        if (ok) {
-          setLoadedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
-        } else {
-          setFailedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
-        }
-      });
-    }
 
-    return () => {
-      cancelled = true;
+        // Ensure idle loop is still running smoothly underneath
+        const idleVideo = idleVideoRef.current;
+        if (idleVideo && idleVideo.paused) {
+          void idleVideo.play().catch(() => undefined);
+        }
+
+        const callbacks = celebrationCallbacksRef.current;
+        celebrationCallbacksRef.current = {};
+        callbacks.onSpeakingLevel?.(0);
+        if (notifyEnded && wasActive) {
+          callbacks.onEnded?.();
+        }
+      },
+      [clearCelebrationTimers],
+    );
+
+    const stopCelebrationVideo = useCallback(() => {
+      finishCelebrationPlayback(false);
+    }, [finishCelebrationPlayback]);
+
+    const primeCelebrationVideo = useCallback(() => {
+      const idleVideo = idleVideoRef.current;
+      if (idleVideo && idleVideo.paused) {
+        idleVideo.muted = true;
+        void idleVideo.play().catch(() => undefined);
+      }
+
+      const celebVideo = celebratingVideoRef.current;
+      if (!celebVideo || celebrationActiveRef.current) {
+        return;
+      }
+
+      // Synchronously play muted then pause+reset inside user tap so iOS Safari
+      // marks this <video> element as gesture-unlocked for unmuted playback 60 min later.
+      const prevMuted = celebVideo.muted;
+      celebVideo.muted = true;
+      const playPromise = celebVideo.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (!celebrationActiveRef.current) {
+              celebVideo.pause();
+              try {
+                celebVideo.currentTime = 0;
+              } catch {
+                // Ignore if metadata not loaded yet
+              }
+              celebVideo.muted = prevMuted;
+            }
+          })
+          .catch(() => {
+            if (!celebrationActiveRef.current) {
+              celebVideo.muted = prevMuted;
+            }
+          });
+      }
+    }, []);
+
+    const playCelebrationVideo = useCallback(
+      async (options: PlayCelebrationVideoOptions): Promise<PlayCelebrationVideoResult> => {
+        const celebVideo = celebratingVideoRef.current;
+        if (!isVideoMode || !celebVideo || !activeAvatar.celebratingVideo) {
+          return { started: false, mutedFallback: false };
+        }
+
+        // Reset any previous celebration cleanly before starting the new run
+        clearCelebrationTimers();
+        celebrationActiveRef.current = true;
+        celebrationCallbacksRef.current = {
+          onSpeakingLevel: options.onSpeakingLevel,
+          onEnded: options.onEnded,
+        };
+        setNeedsTapToUnmute(false);
+
+        try {
+          celebVideo.currentTime = 0;
+        } catch {
+          // Ignore if video hasn't buffered frame 0 yet
+        }
+
+        celebVideo.muted = options.muted;
+        celebVideo.volume = 1;
+
+        const startSpeakingPulse = () => {
+          const startedAt = Date.now();
+          celebrationPulseTimerRef.current = window.setInterval(() => {
+            if (!celebrationActiveRef.current) {
+              return;
+            }
+            const t = Date.now() - startedAt;
+            const wave =
+              0.42 +
+              0.26 * Math.sin(t / 110) +
+              0.16 * Math.sin(t / 53) +
+              0.1 * Math.cos(t / 190);
+            options.onSpeakingLevel?.(Math.max(0.12, Math.min(0.92, wave)));
+          }, 70);
+        };
+
+        const armSafetyGuard = () => {
+          const durationMs =
+            Number.isFinite(celebVideo.duration) && celebVideo.duration > 0.5
+              ? Math.round(celebVideo.duration * 1000) + 2000
+              : 7_500;
+          celebrationGuardTimerRef.current = window.setTimeout(() => {
+            finishCelebrationPlayback(true);
+          }, durationMs);
+        };
+
+        try {
+          await celebVideo.play();
+          setIsCelebrationVideoActive(true);
+          options.onSpeakingStart?.();
+          startSpeakingPulse();
+          armSafetyGuard();
+          return { started: true, mutedFallback: false };
+        } catch {
+          // Browser blocked unmuted autoplay (e.g. timer fired without prior Start unlock):
+          // retry muted + offer an instant 1-tap unmute pill on the video!
+          if (!options.muted) {
+            try {
+              celebVideo.muted = true;
+              await celebVideo.play();
+              setIsCelebrationVideoActive(true);
+              setNeedsTapToUnmute(true);
+              options.onSpeakingStart?.();
+              startSpeakingPulse();
+              armSafetyGuard();
+              return { started: true, mutedFallback: true };
+            } catch {
+              // Both unmuted & muted playback failed — fall through to audio fallback
+            }
+          }
+
+          celebrationActiveRef.current = false;
+          celebrationCallbacksRef.current = {};
+          setIsCelebrationVideoActive(false);
+          return { started: false, mutedFallback: false };
+        }
+      },
+      [
+        isVideoMode,
+        activeAvatar.celebratingVideo,
+        clearCelebrationTimers,
+        finishCelebrationPlayback,
+      ],
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        primeCelebrationVideo,
+        playCelebrationVideo,
+        stopCelebrationVideo,
+      }),
+      [primeCelebrationVideo, playCelebrationVideo, stopCelebrationVideo],
+    );
+
+    // Sync top-bar mute toggle live with an actively playing celebration video
+    useEffect(() => {
+      const celebVideo = celebratingVideoRef.current;
+      if (celebVideo && celebrationActiveRef.current) {
+        celebVideo.muted = soundMuted;
+        if (soundMuted) {
+          setNeedsTapToUnmute(false);
+        }
+      }
+    }, [soundMuted]);
+
+    // Stop celebration video cleanly if user switches away from video preset
+    useEffect(() => {
+      if (!isVideoMode && celebrationActiveRef.current) {
+        finishCelebrationPlayback(false);
+      }
+    }, [isVideoMode, finishCelebrationPlayback]);
+
+    // Ensure idle video plays smoothly whenever video mode becomes active
+    useEffect(() => {
+      if (!isVideoMode) {
+        return;
+      }
+      const idleVideo = idleVideoRef.current;
+      if (idleVideo) {
+        idleVideo.muted = true;
+        idleVideo.loop = true;
+        void idleVideo.play().catch(() => undefined);
+      }
+    }, [isVideoMode, activeAvatar.idleVideo]);
+
+    // Clean up timers on unmount
+    useEffect(() => {
+      return () => {
+        clearCelebrationTimers();
+      };
+    }, [clearCelebrationTimers]);
+
+    // Preload active avatar's portraits + all selector thumbnails cleanly
+    useEffect(() => {
+      let cancelled = false;
+
+      const urlsToWarm = new Set<string>();
+      if (activeAvatar.poster) urlsToWarm.add(activeAvatar.poster);
+      if (activeAvatar.idle) urlsToWarm.add(activeAvatar.idle);
+      if (activeAvatar.listening) urlsToWarm.add(activeAvatar.listening);
+      if (activeAvatar.celebrating) urlsToWarm.add(activeAvatar.celebrating);
+      for (const preset of avatars) {
+        if (preset.poster) urlsToWarm.add(preset.poster);
+        if (preset.idle) urlsToWarm.add(preset.idle);
+      }
+
+      for (const url of urlsToWarm) {
+        void preloadImage(url).then((ok) => {
+          if (cancelled) {
+            return;
+          }
+          if (ok) {
+            setLoadedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+          } else {
+            setFailedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+          }
+        });
+      }
+
+      return () => {
+        cancelled = true;
+      };
+    }, [
+      activeAvatar.poster,
+      activeAvatar.idle,
+      activeAvatar.listening,
+      activeAvatar.celebrating,
+      avatars,
+    ]);
+
+    const handleTapToUnmute = () => {
+      const celebVideo = celebratingVideoRef.current;
+      if (celebVideo) {
+        celebVideo.muted = false;
+        celebVideo.volume = 1;
+        void celebVideo.play().catch(() => undefined);
+      }
+      setNeedsTapToUnmute(false);
     };
-  }, [activeAvatar.idle, activeAvatar.listening, activeAvatar.celebrating, avatars]);
 
-  const targetPortrait: PortraitKey =
-    mood === 'celebrating' ? 'celebrating' : mood === 'listening' ? 'listening' : 'idle';
+    const targetPortrait: PortraitKey =
+      mood === 'celebrating' ? 'celebrating' : mood === 'listening' ? 'listening' : 'idle';
 
-  const resolveActiveUrlForAvatar = (preset: AvatarPreset): PortraitKey | null => {
-    const targetSrc = preset[targetPortrait];
-    if (targetSrc && !failedUrls[targetSrc]) {
-      return targetPortrait;
-    }
-    if (preset.idle && !failedUrls[preset.idle]) {
-      return 'idle';
-    }
-    return null;
-  };
+    const resolveActiveUrlForAvatar = (preset: AvatarPreset): PortraitKey | null => {
+      const targetSrc = preset[targetPortrait];
+      if (targetSrc && !failedUrls[targetSrc]) {
+        return targetPortrait;
+      }
+      if (preset.idle && !failedUrls[preset.idle]) {
+        return 'idle';
+      }
+      return null;
+    };
 
-  const activePortraitKey = resolveActiveUrlForAvatar(activeAvatar);
-  const activePortraitUrl = activePortraitKey ? activeAvatar[activePortraitKey] : null;
-  const anyPhotoLoaded = Boolean(activePortraitUrl && loadedUrls[activePortraitUrl]);
+    const activePortraitKey = resolveActiveUrlForAvatar(activeAvatar);
+    const activePortraitUrl = activePortraitKey ? activeAvatar[activePortraitKey] : null;
+    const anyPhotoLoaded = Boolean(activePortraitUrl && loadedUrls[activePortraitUrl]);
 
-  const clampedAudio = Math.max(0, Math.min(1, audioLevel));
-  const stageStyle = {
-    '--audio-level': clampedAudio.toFixed(3),
-  } as CSSProperties;
+    const clampedAudio = Math.max(0, Math.min(1, audioLevel));
+    const videoAspect = activeAvatar.aspectRatio || '16 / 9';
+    const videoIsSquare = isSquareAspect(videoAspect);
+    const videoObjectPos = activeAvatar.objectPosition || '50% 20%';
 
-  const moodLabel = getMoodLabel(mood, isMicActive, isUserSpeaking);
-  const companionName = activeAvatar.name || 'תמר';
+    const stageStyle = {
+      '--audio-level': clampedAudio.toFixed(3),
+      '--video-aspect': videoAspect,
+      '--video-object-position': videoObjectPos,
+    } as CSSProperties;
 
-  // Render all avatar preset layers stacked inside the frame so switching companions
-  // crossfades smoothly with zero abrupt swap or brightness dip.
-  const visiblePresets = avatars.length > 0 ? avatars : [activeAvatar];
+    const moodLabel = getMoodLabel(mood, isMicActive, isUserSpeaking);
+    const companionName = formatSpokenCompanionName(activeAvatar.name);
 
-  return (
-    <section className={`companion-panel mood-${mood}`} aria-label={`${companionName} מלוות הלמידה`}>
-      {/* Floating Hebrew speech bubble */}
-      <div
-        className={`speech-bubble-slot ${speechBubbleText ? 'is-visible' : ''} ${
-          mood === 'celebrating' ? 'is-celebrating' : ''
-        }`}
-        role="status"
-        aria-live="polite"
-      >
-        {speechBubbleText && (
-          <div className="speech-bubble">
-            <span className="speech-bubble-header">
-              {mood === 'celebrating' ? (
+    const photoPresets = avatars.filter((preset) => preset.type !== 'video');
+    const visiblePhotoPresets = photoPresets.length > 0 ? photoPresets : [activeAvatar];
+
+    return (
+      <section className={`companion-panel mood-${mood}`} aria-label={`${companionName} מלוות הלמידה`}>
+        {/* Floating Hebrew speech bubble */}
+        <div
+          className={`speech-bubble-slot ${speechBubbleText ? 'is-visible' : ''} ${
+            mood === 'celebrating' ? 'is-celebrating' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          {speechBubbleText && (
+            <div className="speech-bubble">
+              <span className="speech-bubble-header">
+                {mood === 'celebrating' ? (
+                  <>
+                    <Sparkles size={14} aria-hidden="true" />
+                    {companionName} מעודדת אותך
+                  </>
+                ) : (
+                  <>
+                    <Volume2 size={14} aria-hidden="true" />
+                    {companionName}
+                  </>
+                )}
+              </span>
+              <p className="speech-bubble-text">{speechBubbleText}</p>
+            </div>
+          )}
+        </div>
+
+        {/* Audio-reactive halo + seamless dual-video OR circular photorealistic portrait stage */}
+        <div
+          className={`avatar-stage ${isVideoMode ? 'is-video' : 'is-photo'} ${
+            isVideoMode && videoIsSquare ? 'is-video-square' : ''
+          } mood-${mood} ${isUserSpeaking ? 'user-speaking' : ''} ${
+            isTamarSpeaking ? 'tamar-speaking' : ''
+          }`}
+          style={stageStyle}
+        >
+          {/* Concentric audio-reactive sound rings */}
+          <span className="sound-ring sound-ring-outer" aria-hidden="true" />
+          <span className="sound-ring sound-ring-mid" aria-hidden="true" />
+          <span className="sound-ring sound-ring-inner" aria-hidden="true" />
+
+          {/* Celebration sparkles & floating musical notes */}
+          {mood === 'celebrating' && (
+            <div className="celebration-particles" aria-hidden="true">
+              <span className="particle p-1">✨</span>
+              <span className="particle p-2">🎉</span>
+              <span className="particle p-3">♪</span>
+              <span className="particle p-4">✨</span>
+              <span className="particle p-5">♫</span>
+              <span className="particle p-6">⭐</span>
+            </div>
+          )}
+
+          {/* Lifelike animated wrapper (for video avatars, subtle glow only so real motion shines) */}
+          <div className={`avatar-motion-shell ${isVideoMode ? 'is-video-shell' : ''}`}>
+            <div className="avatar-frame">
+              {isVideoMode ? (
                 <>
-                  <Sparkles size={14} aria-hidden="true" />
-                  {companionName} מעודדת אותך
+                  {/* Instant poster image layer underneath while video buffers frame 0 */}
+                  {activeAvatar.poster && (
+                    <img
+                      src={activeAvatar.poster}
+                      alt={`${companionName} — מלוות למידה בווידאו חי`}
+                      className="avatar-video-poster"
+                      decoding="async"
+                      draggable={false}
+                    />
+                  )}
+
+                  {/* Base continuous silent idle/listening loop */}
+                  {activeAvatar.idleVideo && (
+                    <video
+                      ref={idleVideoRef}
+                      className="avatar-video avatar-video-idle"
+                      src={activeAvatar.idleVideo}
+                      poster={activeAvatar.poster || undefined}
+                      playsInline
+                      muted
+                      loop
+                      autoPlay
+                      preload="auto"
+                      disablePictureInPicture
+                      aria-label={`${companionName} לומדת ומקשיבה איתך`}
+                    />
+                  )}
+
+                  {/* Pixel-locked stacked celebrating video with built-in Hebrew audio */}
+                  {activeAvatar.celebratingVideo && (
+                    <video
+                      ref={celebratingVideoRef}
+                      className={`avatar-video avatar-video-celebrating ${
+                        isCelebrationVideoActive ? 'is-active' : ''
+                      }`}
+                      src={activeAvatar.celebratingVideo}
+                      poster={activeAvatar.poster || undefined}
+                      playsInline
+                      preload="auto"
+                      disablePictureInPicture
+                      onEnded={() => finishCelebrationPlayback(true)}
+                      onError={() => finishCelebrationPlayback(true)}
+                      aria-label={`${companionName} מעודדת אותך: עברנו שעה, ממשיכים הלאה`}
+                    />
+                  )}
+
+                  {/* One-tap unmute overlay if browser blocked unmuted autoplay */}
+                  {needsTapToUnmute && isCelebrationVideoActive && (
+                    <button
+                      type="button"
+                      className="video-unmute-pill"
+                      onClick={handleTapToUnmute}
+                    >
+                      <VolumeX size={15} aria-hidden="true" />
+                      <span>לחץ להפעלת קול</span>
+                    </button>
+                  )}
                 </>
               ) : (
                 <>
-                  <Volume2 size={14} aria-hidden="true" />
-                  {companionName}
-                </>
-              )}
-            </span>
-            <p className="speech-bubble-text">{speechBubbleText}</p>
-          </div>
-        )}
-      </div>
+                  {!anyPhotoLoaded && (
+                    <FallbackCompanionPortrait mood={mood} name={companionName} />
+                  )}
 
-      {/* Audio-reactive halo + circular photorealistic female portrait frame */}
-      <div
-        className={`avatar-stage mood-${mood} ${isUserSpeaking ? 'user-speaking' : ''} ${
-          isTamarSpeaking ? 'tamar-speaking' : ''
-        }`}
-        style={stageStyle}
-      >
-        {/* Concentric audio-reactive sound rings */}
-        <span className="sound-ring sound-ring-outer" aria-hidden="true" />
-        <span className="sound-ring sound-ring-mid" aria-hidden="true" />
-        <span className="sound-ring sound-ring-inner" aria-hidden="true" />
+                  {visiblePhotoPresets.map((preset) => {
+                    const isSelectedPreset = preset.id === activeAvatar.id;
+                    const presetTargetKey = resolveActiveUrlForAvatar(preset);
+                    const portraitEntries: Array<{
+                      key: PortraitKey;
+                      src: string | null;
+                      alt: string;
+                    }> = [
+                      { key: 'idle', src: preset.idle, alt: `${preset.name} — מוכנה ללמוד איתך` },
+                      {
+                        key: 'listening',
+                        src: preset.listening,
+                        alt: `${preset.name} — מקשיבה לך בקשב רב`,
+                      },
+                      {
+                        key: 'celebrating',
+                        src: preset.celebrating,
+                        alt: `${preset.name} — חוגגת איתך שעת למידה`,
+                      },
+                    ];
 
-        {/* Celebration sparkles & floating musical notes */}
-        {mood === 'celebrating' && (
-          <div className="celebration-particles" aria-hidden="true">
-            <span className="particle p-1">✨</span>
-            <span className="particle p-2">🎉</span>
-            <span className="particle p-3">♪</span>
-            <span className="particle p-4">✨</span>
-            <span className="particle p-5">♫</span>
-            <span className="particle p-6">⭐</span>
-          </div>
-        )}
-
-        {/* Lifelike animated portrait wrapper */}
-        <div className="avatar-motion-shell">
-          <div className="avatar-frame">
-            {!anyPhotoLoaded && <FallbackCompanionPortrait mood={mood} name={companionName} />}
-
-            {visiblePresets.map((preset) => {
-              const isSelectedPreset = preset.id === activeAvatar.id;
-              const presetTargetKey = resolveActiveUrlForAvatar(preset);
-              const portraitEntries: Array<{ key: PortraitKey; src: string | null; alt: string }> = [
-                { key: 'idle', src: preset.idle, alt: `${preset.name} — מוכנה ללמוד איתך` },
-                { key: 'listening', src: preset.listening, alt: `${preset.name} — מקשיבה לך בקשב רב` },
-                {
-                  key: 'celebrating',
-                  src: preset.celebrating,
-                  alt: `${preset.name} — חוגגת איתך שעת למידה`,
-                },
-              ];
-
-              return (
-                <div
-                  key={preset.id}
-                  className={`avatar-preset-group ${isSelectedPreset ? 'is-selected' : ''}`}
-                  aria-hidden={!isSelectedPreset}
-                >
-                  {portraitEntries.map(({ key, src, alt }) => {
-                    if (!src || failedUrls[src]) {
-                      return null;
-                    }
-                    // Keep the pixel-locked idle base portrait opaque beneath listening/celebrating
-                    // so crossfades never dip in brightness at the 50% midpoint.
-                    const isVisible =
-                      Boolean(loadedUrls[src]) && (presetTargetKey === key || key === 'idle');
                     return (
-                      <img
-                        key={src}
-                        src={src}
-                        alt={isSelectedPreset ? alt : ''}
-                        decoding="async"
-                        draggable={false}
-                        className={`avatar-photo avatar-layer-${key} ${isVisible ? 'is-active' : ''}`}
-                        onLoad={() =>
-                          setLoadedUrls((prev) => (prev[src] ? prev : { ...prev, [src]: true }))
-                        }
-                        onError={() =>
-                          setFailedUrls((prev) => (prev[src] ? prev : { ...prev, [src]: true }))
-                        }
-                      />
+                      <div
+                        key={preset.id}
+                        className={`avatar-preset-group ${isSelectedPreset ? 'is-selected' : ''}`}
+                        aria-hidden={!isSelectedPreset}
+                      >
+                        {portraitEntries.map(({ key, src, alt }) => {
+                          if (!src || failedUrls[src]) {
+                            return null;
+                          }
+                          const isVisible =
+                            Boolean(loadedUrls[src]) && (presetTargetKey === key || key === 'idle');
+                          return (
+                            <img
+                              key={src}
+                              src={src}
+                              alt={isSelectedPreset ? alt : ''}
+                              decoding="async"
+                              draggable={false}
+                              className={`avatar-photo avatar-layer-${key} ${
+                                isVisible ? 'is-active' : ''
+                              }`}
+                              onLoad={() =>
+                                setLoadedUrls((prev) => (prev[src] ? prev : { ...prev, [src]: true }))
+                              }
+                              onError={() =>
+                                setFailedUrls((prev) => (prev[src] ? prev : { ...prev, [src]: true }))
+                              }
+                            />
+                          );
+                        })}
+                      </div>
                     );
                   })}
-                </div>
-              );
-            })}
+                </>
+              )}
 
-            {/* Cinematic warm rim-light sheen */}
-            <div className="avatar-vignette" aria-hidden="true" />
+              {/* Cinematic warm rim-light sheen */}
+              <div className="avatar-vignette" aria-hidden="true" />
+            </div>
+          </div>
+
+          {/* Status badge anchored below the frame */}
+          <div className={`avatar-mood-badge mood-${mood}`}>
+            <span className="mood-dot" aria-hidden="true" />
+            <span>{moodLabel}</span>
+            {(isUserSpeaking || isTamarSpeaking) && (
+              <span className="mini-eq" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+            )}
           </div>
         </div>
 
-        {/* Status badge anchored below the portrait */}
-        <div className={`avatar-mood-badge mood-${mood}`}>
-          <span className="mood-dot" aria-hidden="true" />
-          <span>{moodLabel}</span>
-          {(isUserSpeaking || isTamarSpeaking) && (
-            <span className="mini-eq" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Compact Photorealistic Companion Avatar Selector */}
-      {avatars.length > 1 && (
-        <div className="avatar-selector" role="radiogroup" aria-label="בחירת מלוות למידה">
-          {avatars.map((preset) => {
-            const isSelected = preset.id === activeAvatar.id;
-            const thumbSrc = preset.idle && !failedUrls[preset.idle] ? preset.idle : null;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                role="radio"
-                aria-checked={isSelected}
-                className={`avatar-option-chip ${isSelected ? 'is-selected' : ''}`}
-                onClick={() => onSelectAvatar(preset.id)}
-              >
-                <span className="avatar-option-thumb" aria-hidden="true">
-                  {thumbSrc ? (
-                    <img
-                      src={thumbSrc}
-                      alt=""
-                      decoding="async"
-                      draggable={false}
-                      onLoad={() =>
-                        setLoadedUrls((prev) =>
-                          prev[thumbSrc] ? prev : { ...prev, [thumbSrc]: true },
-                        )
-                      }
-                      onError={() =>
-                        setFailedUrls((prev) =>
-                          prev[thumbSrc] ? prev : { ...prev, [thumbSrc]: true },
-                        )
-                      }
-                    />
-                  ) : (
-                    <span className="avatar-option-initial">{preset.name.slice(0, 1)}</span>
-                  )}
-                </span>
-                <span className="avatar-option-text">
-                  <span className="avatar-option-name">{preset.name}</span>
-                  {preset.subtitle && (
-                    <span className="avatar-option-subtitle">{preset.subtitle}</span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Live Microphone Listening Toggle */}
-      <div className="listener-controls">
-        <button
-          type="button"
-          className={`listener-toggle-btn ${isMicActive ? 'is-active' : ''}`}
-          onClick={onToggleMic}
-          disabled={!micSupported}
-          aria-pressed={isMicActive}
-        >
-          {isMicActive ? <Mic size={18} aria-hidden="true" /> : <MicOff size={18} aria-hidden="true" />}
-          <span>{isMicActive ? 'מצב האזנה פעיל' : 'מצב האזנה'}</span>
-          {isMicActive && (
-            <span className="mic-meter" aria-hidden="true">
-              <span
-                className="mic-meter-bar"
-                style={{ transform: `scaleX(${Math.max(0.14, clampedAudio).toFixed(2)})` }}
-              />
-            </span>
-          )}
-        </button>
-
-        <p className="listener-hint">
-          {isMicActive
-            ? isUserSpeaking
-              ? `${companionName} קולטת את הקול שלך ומגיבה בזמן אמת (מקומי בדפדפן בלבד)`
-              : `דבר בקול בזמן הלמידה — ${companionName} תטה ראש ותגיב לגלי הקול שלך`
-            : `אופציונלי: הפעל מיקרופון מקומי כדי ש${companionName} תגיב כשאתה מדבר בקול`}
-        </p>
-
-        {micError && (
-          <p className="listener-error" role="alert">
-            {micError}
-          </p>
+        {/* Compact Photorealistic Companion Avatar Selector */}
+        {avatars.length > 1 && (
+          <div
+            className={`avatar-selector count-${Math.min(3, avatars.length)}`}
+            role="radiogroup"
+            aria-label="בחירת מלוות למידה"
+          >
+            {avatars.map((preset) => {
+              const isSelected = preset.id === activeAvatar.id;
+              const rawThumb = preset.poster || preset.idle;
+              const thumbSrc = rawThumb && !failedUrls[rawThumb] ? rawThumb : null;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  className={`avatar-option-chip ${isSelected ? 'is-selected' : ''}`}
+                  onClick={() => onSelectAvatar(preset.id)}
+                >
+                  <span className="avatar-option-thumb" aria-hidden="true">
+                    {thumbSrc ? (
+                      <img
+                        src={thumbSrc}
+                        alt=""
+                        decoding="async"
+                        draggable={false}
+                        onLoad={() =>
+                          setLoadedUrls((prev) =>
+                            prev[thumbSrc] ? prev : { ...prev, [thumbSrc]: true },
+                          )
+                        }
+                        onError={() =>
+                          setFailedUrls((prev) =>
+                            prev[thumbSrc] ? prev : { ...prev, [thumbSrc]: true },
+                          )
+                        }
+                      />
+                    ) : (
+                      <span className="avatar-option-initial">{preset.name.slice(0, 1)}</span>
+                    )}
+                    {preset.type === 'video' && (
+                      <span className="avatar-video-dot" aria-hidden="true">
+                        <Video size={9} />
+                      </span>
+                    )}
+                  </span>
+                  <span className="avatar-option-text">
+                    <span className="avatar-option-name">{preset.name}</span>
+                    {preset.subtitle && (
+                      <span className="avatar-option-subtitle">{preset.subtitle}</span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         )}
-      </div>
-    </section>
-  );
-}
+
+        {/* Live Microphone Listening Toggle */}
+        <div className="listener-controls">
+          <button
+            type="button"
+            className={`listener-toggle-btn ${isMicActive ? 'is-active' : ''}`}
+            onClick={onToggleMic}
+            disabled={!micSupported}
+            aria-pressed={isMicActive}
+          >
+            {isMicActive ? (
+              <Mic size={18} aria-hidden="true" />
+            ) : (
+              <MicOff size={18} aria-hidden="true" />
+            )}
+            <span>{isMicActive ? 'מצב האזנה פעיל' : 'מצב האזנה'}</span>
+            {isMicActive && (
+              <span className="mic-meter" aria-hidden="true">
+                <span
+                  className="mic-meter-bar"
+                  style={{ transform: `scaleX(${Math.max(0.14, clampedAudio).toFixed(2)})` }}
+                />
+              </span>
+            )}
+          </button>
+
+          <p className="listener-hint">
+            {isMicActive
+              ? isUserSpeaking
+                ? `${companionName} קולטת את הקול שלך ומגיבה בזמן אמת (מקומי בדפדפן בלבד)`
+                : `דבר בקול בזמן הלמידה — ${companionName} תגיב לגלי הקול שלך`
+              : `אופציונלי: הפעל מיקרופון מקומי כדי ש${companionName} תגיב כשאתה מדבר בקול`}
+          </p>
+
+          {micError && (
+            <p className="listener-error" role="alert">
+              {micError}
+            </p>
+          )}
+        </div>
+      </section>
+    );
+  },
+);

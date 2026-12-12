@@ -11,7 +11,7 @@
 - **עידוד קולי בעברית בכל שעה עגולה**: *"כל הכבוד! עברנו שעה, בואו נמשיך!"* — מנגנת הקלטה טבעית בקול נשי בעברית (`assets/hour-complete.mp3`) יחד עם צליל חגיגי נעים, עם גיבוי אוטומטי ל־`speechSynthesis` בעברית ובועת דיבור מונפשת.
 - **מצב הדגמה ובדיקה מיידית**: כפתור **"בדיקת עידוד שעה"** ומתג **"מצב הדגמה (20 שניות)"** להתנסות מיידית בלי לחכות שעה.
 - **שמירת מסך דלוק לאייפון ולמחשב**: Screen Wake Lock API עם חידוש אוטומטי בחזרה לטאב, בתוספת גיבוי וידאו שקט מוטמע (`playsInline muted loop`) לתאימות מקסימלית ב־iOS Safari.
-- **בחירת מלוות למידה (אווטאר פוטוריאליסטי חי ומקשיב)**: מעבר מיידי בין מלוות הלמידה (תמר / נועה) שנשמר אוטומטית, עם מעברים חלקים בין מצבי *מוכנה ללמוד*, *לומדת איתך*, *מקשיבה לך...* ו־*כל הכבוד! 🎉* וטבעות קול בזמן אמת (מיקרופון מקומי בדפדפן בלבד).
+- **בחירת מלוות למידה (וידאו חי + אווטארים פוטוריאליסטיים)**: ברירת מחדל של **נועה (חי)** בווידאו אמיתי רציף עם דיבור טבעי מובנה בסיום כל שעה, לצד שני אווטארים פוטוריאליסטיים (**תמר** / **נועה**) — עם מעבר מיידי שנשמר אוטומטית וטבעות קול בזמן אמת (מיקרופון מקומי בדפדפן בלבד).
 - **מוכנה לסוכן AI קולי עתידי**: ארכיטקטורת `CompanionAgentAdapter` מוכנה לחיבור עתידי ל־Gemini Live, OpenAI Realtime או Pipecat.
 
 ---
@@ -25,8 +25,8 @@
 3. **iPhone & Desktop Keep-Awake (`useWakeLock`)**:
    - Uses the native Screen Wake Lock API (`navigator.wakeLock.request('screen')`) with automatic `visibilitychange` re-acquisition.
    - Pairs with an embedded minimal silent inline H.264 `<video playsInline muted loop>` fallback triggered inside the Start user gesture for iOS Safari / standalone PWA reliability.
-4. **Photorealistic Listening Companion & Avatar Selector (`CompanionAvatar`)**:
-   - Dynamically loads `./assets/manifest.json` (`avatars[]` with backwards-compatible top-level fallback) so learners can switch seamlessly between photorealistic companions (`תמר` / `נועה`, persisted in `localStorage`) with smooth portrait crossfades, subtle breathing/floating/nodding motion, and audio-reactive concentric sound rings (plus an illustrated SVG fallback if images are unavailable).
+4. **Live Video Companion & Photorealistic Avatar Selector (`CompanionAvatar`)**:
+   - Dynamically loads `./assets/manifest.json` (`avatars[]`) with **נועה (חי)** (`id: "live-video"`) as the default dual-video crossfade companion (`video-idle.mp4` looping seamlessly while studying, crossfading to `video-celebrating.mp4` with built-in Hebrew audio on hourly milestones with zero double audio and iOS Safari gesture pre-unlock), plus photorealistic portrait options (**תמר** and **נועה**, persisted in `localStorage`) and an illustrated SVG fallback.
 5. **Local Opt-In Microphone Mode & Future Agent Bridge**:
    - Real-time local Web Audio `AnalyserNode` + VAD (`useVoiceListener`) — audio never leaves the browser.
    - Typed `CompanionAgentAdapter` (`src/services/agentBridge.ts`) ready for future real-time conversational AI tutors.

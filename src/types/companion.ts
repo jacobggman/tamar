@@ -6,11 +6,18 @@ export type WakeLockMode = 'off' | 'standby' | 'wake-lock' | 'ios-video' | 'hybr
 
 export interface AvatarPreset {
   id: string;
+  type: 'photo' | 'video';
   name: string;
   subtitle?: string;
   idle: string | null;
   listening: string | null;
   celebrating: string | null;
+  idleVideo?: string | null;
+  celebratingVideo?: string | null;
+  poster?: string | null;
+  aspectRatio?: string;
+  objectPosition?: string;
+  hasBuiltInAudio?: boolean;
 }
 
 export interface AssetManifest {
