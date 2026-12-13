@@ -65,9 +65,10 @@ function getPipMoodLabel(mood: CompanionMood, isUserSpeaking: boolean): string {
 }
 
 /**
- * Rendered via React `createPortal` inside the Document Picture-in-Picture floating window
- * (Desktop Chrome/Edge 116+, Google Meet-style). Stays on top across tabs & minimized browsers
- * with live video crossfade, audio-reactive glow, live countdown timer, and interactive controls.
+ * Google Meet-style full-bleed face-first Document Picture-in-Picture companion window.
+ * Live video/portrait ALWAYS fills 100% (`inset: 0`) so her eyes & warm smile remain clearly
+ * framed at every window size — tall (340x460), compact (280x240), or ultra-tiny (220x180 / 300x185) —
+ * while minimal translucent overlays progressively simplify via responsive viewport queries.
  */
 export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCompanionPipProps>(
   function FloatingCompanionPip(
@@ -354,34 +355,11 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
     const isPaused = timerStatus === 'paused';
 
     return (
-      <div className={`pip-shell mood-${mood}`} style={stageStyle}>
-        {/* Compact RTL Header */}
-        <header className="pip-header">
-          <div className="pip-identity">
-            <span className={`pip-mood-dot mood-${mood}`} aria-hidden="true" />
-            <span className="pip-name">{companionName}</span>
-            <span className="pip-mood-text">{getPipMoodLabel(mood, isUserSpeaking)}</span>
-            {(isUserSpeaking || isTamarSpeaking) && (
-              <span className="mini-eq" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className="pip-return-btn"
-            onClick={onReturnToTab}
-            title="חזרה ללשונית הראשית"
-          >
-            <span>חזרה ללשונית</span>
-            <ArrowUpRight size={14} aria-hidden="true" />
-          </button>
-        </header>
-
-        {/* Live Video / Photorealistic Companion Stage */}
+      <div
+        className={`pip-shell mood-${mood} ${isUserSpeaking ? 'user-speaking' : ''}`}
+        style={stageStyle}
+      >
+        {/* 1. True Full-Bleed Live Companion Stage (100% × 100%, NEVER squished by HUD chrome) */}
         <div
           className={`pip-stage ${isVideoMode ? 'is-video' : 'is-photo'} mood-${mood} ${
             isUserSpeaking ? 'user-speaking' : ''
@@ -450,35 +428,84 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
             })
           )}
 
-          {/* Audio-reactive edge glow */}
-          <div className="pip-stage-glow" aria-hidden="true" />
+          {/* Subtle top & bottom edge scrims so overlays stay crisp while center face stays bright */}
+          <div className="pip-scrim-top" aria-hidden="true" />
+          <div className="pip-scrim-bottom" aria-hidden="true" />
 
-          {/* Celebration / active Hebrew speech bubble */}
-          {speechBubbleText && (
-            <div
-              className={`pip-speech-bubble ${mood === 'celebrating' ? 'is-celebrating' : ''}`}
-              role="status"
-              aria-live="polite"
-            >
-              {speechBubbleText}
-            </div>
-          )}
+          {/* Audio-reactive inset glow */}
+          <div className="pip-stage-glow" aria-hidden="true" />
         </div>
 
-        {/* Interactive Countdown Timer & Controls Deck */}
+        {/* 2. Floating Top Bar Overlay (auto-hides until hover on ultra-tiny windows) */}
+        <header className="pip-header">
+          <div className="pip-identity">
+            <span className={`pip-mood-dot mood-${mood}`} aria-hidden="true" />
+            <span className="pip-name">{companionName}</span>
+            <span className="pip-mood-text">{getPipMoodLabel(mood, isUserSpeaking)}</span>
+            {(isUserSpeaking || isTamarSpeaking) && (
+              <span className="mini-eq" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="pip-return-btn"
+            onClick={onReturnToTab}
+            aria-label="חזרה ללשונית"
+            title="חזרה ללשונית הראשית"
+          >
+            <span className="pip-return-label">חזרה</span>
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </button>
+        </header>
+
+        {/* 3. Celebration / Active Hebrew Speech Subtitle Pill (above bottom bar, never over eyes) */}
+        {speechBubbleText && (
+          <div
+            className={`pip-speech-bubble ${mood === 'celebrating' ? 'is-celebrating' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            {speechBubbleText}
+          </div>
+        )}
+
+        {/* 4. Adaptive Translucent Bottom Overlay (Normal deck -> Hover-reveal -> Side-by-Side Strip) */}
         <footer className="pip-deck">
           <div className="pip-clock-row">
-            <div
-              className="pip-clock tabular-clock"
-              dir="ltr"
-              aria-label={`זמן נותר ${formatClock(remainingMs)}`}
-            >
-              {formatClock(remainingMs)}
+            <div className="pip-clock-group">
+              <div
+                className="pip-clock tabular-clock"
+                dir="ltr"
+                aria-label={`זמן נותר ${formatClock(remainingMs)}`}
+              >
+                {formatClock(remainingMs)}
+              </div>
+              {mood === 'celebrating' && (
+                <span className="pip-strip-cheer" aria-hidden="true">
+                  כל הכבוד! 🎉
+                </span>
+              )}
             </div>
+
             <div className="pip-hours-pill">
-              <Award size={13} aria-hidden="true" />
+              <Award size={12} aria-hidden="true" />
               <span>שעות: {completedHours}</span>
             </div>
+
+            <button
+              type="button"
+              className="pip-strip-return-btn"
+              onClick={onReturnToTab}
+              aria-label="חזרה ללשונית"
+              title="חזרה ללשונית הראשית"
+            >
+              <ArrowUpRight size={13} aria-hidden="true" />
+            </button>
           </div>
 
           <div className="pip-progress-track" aria-hidden="true">
@@ -496,39 +523,41 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
                 primeCelebrationVideo();
                 onPrimaryTimerAction();
               }}
+              aria-label={isRunning ? 'השהה' : isPaused ? 'המשך' : 'התחל'}
+              title={isRunning ? 'השהה' : isPaused ? 'המשך' : 'התחל'}
             >
               {isRunning ? (
                 <>
-                  <Pause size={15} aria-hidden="true" />
-                  <span>השהה</span>
+                  <Pause size={14} aria-hidden="true" />
+                  <span className="pip-primary-label">השהה</span>
                 </>
               ) : isPaused ? (
                 <>
-                  <Play size={15} aria-hidden="true" />
-                  <span>המשך</span>
+                  <Play size={14} aria-hidden="true" />
+                  <span className="pip-primary-label">המשך</span>
                 </>
               ) : (
                 <>
-                  <Play size={15} aria-hidden="true" />
-                  <span>התחל</span>
+                  <Play size={14} aria-hidden="true" />
+                  <span className="pip-primary-label">התחל</span>
                 </>
               )}
             </button>
 
             <button
               type="button"
-              className="pip-btn-chip is-praise"
+              className="pip-btn-chip pip-secondary-ctrl is-praise"
               onClick={onTestHourlyPraise}
               aria-label="בדיקת עידוד"
               title="בדיקת עידוד שעה"
             >
-              <Sparkles size={15} aria-hidden="true" />
+              <Sparkles size={14} aria-hidden="true" />
               <span className="pip-btn-label">עידוד</span>
             </button>
 
             <button
               type="button"
-              className={`pip-btn-chip ${isMicActive ? 'is-mic-active' : ''}`}
+              className={`pip-btn-chip pip-secondary-ctrl ${isMicActive ? 'is-mic-active' : ''}`}
               onClick={onToggleMic}
               disabled={!micSupported}
               aria-pressed={isMicActive}
@@ -536,9 +565,9 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
               title={isMicActive ? 'מצב האזנה פעיל' : 'האזנה'}
             >
               {isMicActive ? (
-                <Mic size={15} aria-hidden="true" />
+                <Mic size={14} aria-hidden="true" />
               ) : (
-                <MicOff size={15} aria-hidden="true" />
+                <MicOff size={14} aria-hidden="true" />
               )}
               <span className="pip-btn-label">{isMicActive ? 'מאזינה' : 'האזנה'}</span>
             </button>
@@ -551,9 +580,9 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
               title={soundMuted ? 'מושתק — לחץ להפעלה' : 'קול פעיל'}
             >
               {soundMuted ? (
-                <VolumeX size={16} aria-hidden="true" />
+                <VolumeX size={14} aria-hidden="true" />
               ) : (
-                <Volume2 size={16} aria-hidden="true" />
+                <Volume2 size={14} aria-hidden="true" />
               )}
             </button>
           </div>

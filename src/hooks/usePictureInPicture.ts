@@ -437,7 +437,7 @@ export function usePictureInPicture(
     try {
       const win = await api.requestWindow({
         width: 340,
-        height: 480,
+        height: 460,
       });
 
       win.document.documentElement.lang = 'he';

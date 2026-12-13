@@ -2245,8 +2245,13 @@ input:focus-visible {
 }
 
 /* ===========================
-   Google Meet-Style Document Picture-in-Picture Floating Window
-   (100vw × 100vh, zero scrollbars, responsive from 280x360 to 440x620+)
+   Google Meet-Style Full-Bleed + Adaptive Document Picture-in-Picture Window
+   Her face is NEVER covered by the timer at ANY window size:
+   1. Normal (>= 340px h): Full-bleed face + slim floating top bar + compact translucent bottom bar
+   2. Medium-Small (176px..339px h): Full-bleed face + ONLY tiny 13px bottom-left corner timer
+      badge when unhovered (>92% clear face!), smooth Google Meet hover-reveal for controls
+   3. Ultra-Short Strip (<= 175px h, e.g. 300x95): Side-by-side flex-row layout — clean 4:3
+      video tile on RTL right (ZERO overlays, no 2x vertical zoom) + timer & controls on RTL left
    =========================== */
 
 body.tamar-pip-body {
@@ -2254,7 +2259,7 @@ body.tamar-pip-body {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background: radial-gradient(circle at 70% 10%, #1d224b 0%, #0b0f24 62%, #070a18 100%);
+  background: #060916;
   color: var(--text-primary);
   font-family: var(--font-body);
 }
@@ -2267,114 +2272,22 @@ body.tamar-pip-body {
 
 .pip-shell {
   --audio-level: 0;
+  position: relative;
   width: 100%;
   height: 100%;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
   overflow: hidden;
   box-sizing: border-box;
+  background: #060916;
 }
 
-.pip-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.pip-identity {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border-subtle);
-}
-
-.pip-mood-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--accent-amber);
-  box-shadow: 0 0 8px var(--accent-amber);
-}
-
-.pip-mood-dot.mood-studying {
-  background: var(--accent-emerald);
-  box-shadow: 0 0 8px var(--accent-emerald);
-}
-
-.pip-mood-dot.mood-listening {
-  background: var(--accent-sky);
-  box-shadow: 0 0 10px var(--accent-sky);
-}
-
-.pip-name {
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  white-space: nowrap;
-}
-
-.pip-mood-text {
-  font-size: 0.74rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pip-return-btn {
-  min-height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid rgba(255, 236, 209, 0.18);
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-primary);
-  font-size: 0.74rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: background 150ms ease, border-color 150ms ease;
-}
-
-.pip-return-btn:hover {
-  background: rgba(251, 191, 36, 0.16);
-  border-color: rgba(251, 191, 36, 0.48);
-  color: #fde68a;
-}
-
-/* Live video / portrait companion stage inside PiP */
+/* 1. Full-Bleed Live Companion Stage (100% × 100% on Normal & Medium-Small) */
 .pip-stage {
-  position: relative;
-  flex: 1;
-  min-height: 0;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  border-radius: 20px;
+  height: 100%;
   overflow: hidden;
-  border: 1.5px solid rgba(253, 230, 138, 0.24);
-  background: #0b0f24;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
-  transition: border-color 240ms ease, box-shadow 240ms ease;
-}
-
-.pip-stage.mood-listening,
-.pip-stage.user-speaking {
-  border-color: rgba(56, 189, 248, 0.68);
-}
-
-.pip-stage.mood-celebrating {
-  border-color: rgba(251, 191, 36, 0.85);
+  background: #060916;
 }
 
 .pip-media {
@@ -2383,7 +2296,7 @@ body.tamar-pip-body {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 48.5% 22%;
+  object-position: 50% 28%;
   display: block;
   pointer-events: none;
   user-select: none;
@@ -2416,58 +2329,188 @@ body.tamar-pip-body {
   opacity: 1;
 }
 
+/* Subtle edge vignettes only at very top (~40px) & bottom (~80px) — center face stays bright */
+.pip-scrim-top {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  height: 42px;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(5, 8, 20, 0.58) 0%, rgba(5, 8, 20, 0) 100%);
+  transition: opacity 180ms ease;
+}
+
+.pip-scrim-bottom {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 0;
+  height: 82px;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(0deg, rgba(5, 8, 20, 0.68) 0%, rgba(5, 8, 20, 0) 100%);
+  transition: opacity 180ms ease;
+}
+
 .pip-stage-glow {
   position: absolute;
   inset: 0;
-  z-index: 4;
+  z-index: 5;
   pointer-events: none;
-  border-radius: inherit;
-  box-shadow: inset 0 0 calc(14px + var(--audio-level) * 38px) rgba(251, 191, 36, 0.34);
-  opacity: calc(0.25 + var(--audio-level) * 0.75);
+  box-shadow: inset 0 0 calc(14px + var(--audio-level) * 42px) rgba(251, 191, 36, 0.36);
+  opacity: calc(0.16 + var(--audio-level) * 0.84);
   transition: opacity 100ms linear;
 }
 
 .pip-stage.mood-listening .pip-stage-glow,
 .pip-stage.user-speaking .pip-stage-glow {
-  box-shadow: inset 0 0 calc(16px + var(--audio-level) * 42px) rgba(56, 189, 248, 0.56);
+  box-shadow: inset 0 0 calc(16px + var(--audio-level) * 44px) rgba(56, 189, 248, 0.58);
 }
 
-.pip-speech-bubble {
+.pip-stage.mood-celebrating .pip-stage-glow {
+  box-shadow: inset 0 0 calc(20px + var(--audio-level) * 48px) rgba(251, 191, 36, 0.68);
+}
+
+/* 2. Floating Top Overlay Bar */
+.pip-header {
   position: absolute;
-  bottom: 10px;
-  left: 10px;
-  right: 10px;
-  z-index: 5;
-  padding: 7px 11px;
-  border-radius: 13px;
-  border: 1px solid rgba(255, 236, 209, 0.22);
-  background: rgba(9, 13, 31, 0.84);
+  top: 8px;
+  inset-inline: 8px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.pip-header > * {
+  pointer-events: auto;
+}
+
+.pip-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(8, 12, 28, 0.56);
+  border: 1px solid rgba(255, 236, 209, 0.18);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  color: var(--text-primary);
-  font-size: 0.78rem;
-  font-weight: 600;
-  line-height: 1.35;
-  text-align: center;
-  animation: bubble-pop 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.pip-speech-bubble.is-celebrating {
-  border-color: rgba(251, 191, 36, 0.62);
-  background: linear-gradient(135deg, rgba(61, 35, 16, 0.92), rgba(27, 22, 54, 0.94));
+.pip-mood-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--accent-amber);
+  box-shadow: 0 0 8px var(--accent-amber);
+}
+
+.pip-mood-dot.mood-studying {
+  background: var(--accent-emerald);
+  box-shadow: 0 0 8px var(--accent-emerald);
+}
+
+.pip-mood-dot.mood-listening {
+  background: var(--accent-sky);
+  box-shadow: 0 0 10px var(--accent-sky);
+}
+
+.pip-name {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.pip-mood-text {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pip-return-btn {
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 236, 209, 0.2);
+  background: rgba(8, 12, 28, 0.56);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.pip-return-btn:hover {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.56);
   color: #fef3c7;
 }
 
-/* Interactive Countdown & Control Deck */
+/* 3. Celebration / Active Speech Subtitle Pill (above bottom bar, never over eyes) */
+.pip-speech-bubble {
+  position: absolute;
+  bottom: 92px;
+  inset-inline: 10px;
+  z-index: 8;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 236, 209, 0.24);
+  background: rgba(8, 12, 28, 0.76);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  pointer-events: none;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  animation: bubble-pop 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pip-speech-bubble.is-celebrating {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: linear-gradient(135deg, rgba(61, 35, 16, 0.88), rgba(24, 19, 50, 0.9));
+  color: #fef3c7;
+}
+
+/* 4. Floating Translucent Bottom Overlay (Normal PiP >= 340px h) */
 .pip-deck {
-  flex-shrink: 0;
-  padding: 10px;
-  border-radius: 18px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(18, 24, 52, 0.84);
+  position: absolute;
+  bottom: 8px;
+  inset-inline: 8px;
+  z-index: 8;
+  padding: 7px 10px;
+  border-radius: 17px;
+  border: 1px solid rgba(255, 236, 209, 0.16);
+  background: rgba(8, 12, 28, 0.62);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
+  transition: background 180ms ease, padding 180ms ease, border-radius 180ms ease;
 }
 
 .pip-clock-row {
@@ -2477,34 +2520,47 @@ body.tamar-pip-body {
   gap: 8px;
 }
 
+.pip-clock-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .pip-clock {
   font-family: var(--font-display);
-  font-size: 1.65rem;
+  font-size: 1.34rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1;
   color: var(--text-primary);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
+}
+
+.pip-strip-cheer,
+.pip-strip-return-btn {
+  display: none;
 }
 
 .pip-hours-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 9px;
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: rgba(251, 191, 36, 0.14);
   border: 1px solid rgba(251, 191, 36, 0.32);
   color: #fde68a;
-  font-size: 0.74rem;
+  font-size: 0.69rem;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .pip-progress-track {
   width: 100%;
-  height: 4px;
+  height: 2.5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.14);
   overflow: hidden;
 }
 
@@ -2518,24 +2574,24 @@ body.tamar-pip-body {
 .pip-controls-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .pip-btn-primary {
   flex: 1;
-  min-height: 38px;
+  min-height: 32px;
   padding: 0 10px;
   border: none;
-  border-radius: 12px;
+  border-radius: 10px;
   background: linear-gradient(135deg, #fbbf24 0%, #f97316 55%, #fb7185 100%);
   color: #161024;
   font-family: var(--font-display);
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   transition: filter 150ms ease, transform 120ms ease;
 }
@@ -2545,23 +2601,23 @@ body.tamar-pip-body {
 }
 
 .pip-btn-primary:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .pip-btn-primary.is-running {
-  background: rgba(42, 52, 98, 0.92);
+  background: rgba(38, 48, 92, 0.88);
   color: var(--text-primary);
   border: 1px solid rgba(251, 191, 36, 0.45);
 }
 
 .pip-btn-chip {
-  min-height: 38px;
-  padding: 0 9px;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.07);
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 236, 209, 0.16);
+  background: rgba(255, 255, 255, 0.08);
   color: var(--text-primary);
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -2572,11 +2628,11 @@ body.tamar-pip-body {
 }
 
 .pip-btn-chip:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .pip-btn-chip:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: scale(0.95);
 }
 
 .pip-btn-chip:disabled {
@@ -2585,24 +2641,24 @@ body.tamar-pip-body {
 }
 
 .pip-btn-chip.is-praise {
-  background: rgba(251, 191, 36, 0.14);
-  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.42);
   color: #fde68a;
 }
 
 .pip-btn-chip.is-mic-active {
-  background: rgba(56, 189, 248, 0.2);
+  background: rgba(56, 189, 248, 0.22);
   border-color: rgba(56, 189, 248, 0.56);
   color: #e0f2fe;
 }
 
 .pip-btn-icon {
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  border: 1px solid rgba(255, 236, 209, 0.16);
+  background: rgba(255, 255, 255, 0.08);
   color: var(--text-primary);
   display: grid;
   place-items: center;
@@ -2610,38 +2666,386 @@ body.tamar-pip-body {
 }
 
 .pip-btn-icon:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .pip-btn-icon:active {
-  transform: scale(0.95);
+  transform: scale(0.94);
 }
 
 .pip-btn-icon.is-muted {
-  background: rgba(251, 113, 133, 0.2);
-  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(251, 113, 133, 0.22);
+  border-color: rgba(251, 113, 133, 0.48);
   color: #fecdd3;
 }
 
-/* Stay ultra-crisp if user shrinks the floating PiP window down to 280x360 */
-@media (max-width: 315px) {
-  .pip-shell {
-    padding: 8px;
-    gap: 7px;
-  }
-
-  .pip-btn-label,
-  .pip-mood-text {
+/* Narrow-but-tall PiP (>= 340px h, <= 290px w): hide secondary button text labels so 1 row fits cleanly */
+@media (min-height: 340px) and (max-width: 290px) {
+  .pip-mood-text,
+  .pip-btn-label {
     display: none;
   }
 
   .pip-btn-chip {
-    width: 38px;
+    width: 32px;
+    padding: 0;
+  }
+}
+
+/* ============================================================================
+   Medium-Small PiP (176px..339px height — e.g. 240x210, 260x220, 300x240)
+   True Google Meet Hover-Reveal Controls:
+   - Unhovered default: ONLY a tiny 13px bottom-left corner timer badge (>92% clear face!)
+   - Hover / Focus / Celebrating: Smoothly reveals top return button + slim bottom controls
+   ============================================================================ */
+@media (min-height: 176px) and (max-height: 339px) {
+  .pip-scrim-top,
+  .pip-scrim-bottom {
+    opacity: 0;
+  }
+
+  .pip-shell:hover .pip-scrim-top,
+  .pip-shell:focus-within .pip-scrim-top,
+  .pip-shell.mood-celebrating .pip-scrim-top {
+    height: 34px;
+    opacity: 1;
+  }
+
+  .pip-shell:hover .pip-scrim-bottom,
+  .pip-shell:focus-within .pip-scrim-bottom,
+  .pip-shell.mood-celebrating .pip-scrim-bottom {
+    height: 58px;
+    opacity: 1;
+  }
+
+  .pip-header {
+    top: 6px;
+    inset-inline: 6px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .pip-header > * {
+    pointer-events: none;
+  }
+
+  .pip-shell:hover .pip-header,
+  .pip-shell:focus-within .pip-header,
+  .pip-shell.mood-celebrating .pip-header {
+    opacity: 1;
+  }
+
+  .pip-shell:hover .pip-header > *,
+  .pip-shell:focus-within .pip-header > *,
+  .pip-shell.mood-celebrating .pip-header > * {
+    pointer-events: auto;
+  }
+
+  .pip-identity {
+    padding: 3px 8px;
+  }
+
+  .pip-mood-text,
+  .pip-return-label,
+  .pip-hours-pill,
+  .pip-progress-track,
+  .pip-primary-label,
+  .pip-btn-label {
+    display: none;
+  }
+
+  .pip-return-btn {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
     padding: 0;
   }
 
+  /* Default unhovered: tiny translucent corner timer badge tucked in bottom-left (>92% clear face!) */
+  .pip-deck {
+    bottom: 7px;
+    left: 7px;
+    right: auto;
+    width: auto;
+    padding: 3px 8px;
+    border-radius: var(--radius-pill);
+    background: rgba(8, 12, 28, 0.56);
+    border-color: rgba(255, 236, 209, 0.18);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+    flex-direction: row;
+    align-items: center;
+    gap: 0;
+  }
+
   .pip-clock {
-    font-size: 1.38rem;
+    font-size: 13px;
+    line-height: 1.15;
+  }
+
+  .pip-controls-row {
+    display: none;
+  }
+
+  /* Hover / Focus / Celebrating: reveal compact bottom controls bar */
+  .pip-shell:hover .pip-deck,
+  .pip-shell:focus-within .pip-deck,
+  .pip-shell.mood-celebrating .pip-deck {
+    bottom: 6px;
+    left: 6px;
+    right: 6px;
+    width: auto;
+    padding: 4px 8px;
+    justify-content: space-between;
+    gap: 6px;
+    background: rgba(8, 12, 28, 0.72);
+  }
+
+  .pip-shell:hover .pip-clock,
+  .pip-shell:focus-within .pip-clock,
+  .pip-shell.mood-celebrating .pip-clock {
+    font-size: 0.92rem;
+  }
+
+  .pip-shell:hover .pip-controls-row,
+  .pip-shell:focus-within .pip-controls-row,
+  .pip-shell.mood-celebrating .pip-controls-row {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .pip-btn-primary,
+  .pip-btn-chip,
+  .pip-btn-icon {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .pip-speech-bubble {
+    bottom: 46px;
+    inset-inline: 8px;
+    padding: 4px 9px;
+    font-size: 0.7rem;
+    line-height: 1.25;
+  }
+}
+
+@media (min-height: 176px) and (max-height: 339px) and (max-width: 219px) {
+  .pip-btn-primary,
+  .pip-btn-chip,
+  .pip-btn-icon {
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+  }
+
+  .pip-shell:hover .pip-clock,
+  .pip-shell:focus-within .pip-clock,
+  .pip-shell.mood-celebrating .pip-clock {
+    font-size: 0.8rem;
+  }
+}
+
+/* ============================================================================
+   Ultra-Short Strip PiP (<= 175px height — e.g. 300x95, 300x110, 240x120)
+   Side-by-Side Face + Controls Layout (flex-direction: row):
+   - RTL Right: clean 4:3 video tile (100% height, ZERO overlays, ZERO 2x zoom!)
+   - RTL Left: crisp countdown timer + compact icon controls
+   ============================================================================ */
+@media (max-height: 175px) {
+  .pip-shell {
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 8px;
+    padding: 6px;
+    background: linear-gradient(135deg, #131836 0%, #090d1f 100%);
+  }
+
+  /* Hide top floating overlay & video-overlaid bubble so 0 pixels ever touch her face */
+  .pip-header,
+  .pip-speech-bubble,
+  .pip-scrim-top,
+  .pip-scrim-bottom,
+  .pip-hours-pill,
+  .pip-progress-track,
+  .pip-primary-label,
+  .pip-btn-label {
+    display: none;
+  }
+
+  /* RTL Right: crisp 4:3 rounded video tile preserving full face (headband -> smile) */
+  .pip-stage {
+    position: relative;
+    inset: auto;
+    width: auto;
+    height: 100%;
+    aspect-ratio: 4 / 3;
+    max-width: 48%;
+    flex-shrink: 0;
+    border-radius: 10px;
+    border: 1.5px solid rgba(253, 230, 138, 0.28);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  }
+
+  .pip-stage.mood-celebrating {
+    border-color: rgba(251, 191, 36, 0.85);
+  }
+
+  .pip-stage.mood-listening,
+  .pip-stage.user-speaking {
+    border-color: rgba(56, 189, 248, 0.7);
+  }
+
+  .pip-media {
+    object-fit: cover;
+    object-position: 50% 28%;
+  }
+
+  /* RTL Left: Timer & Controls column */
+  .pip-deck {
+    position: relative;
+    inset: auto;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 4px 6px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 236, 209, 0.1);
+    background: rgba(16, 22, 48, 0.72);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+  }
+
+  .pip-clock-row {
+    width: 100%;
+    gap: 4px;
+  }
+
+  .pip-clock {
+    font-size: 1.12rem;
+    line-height: 1;
+  }
+
+  .pip-strip-cheer {
+    display: inline-block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #fde68a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pip-strip-return-btn {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 236, 209, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+    transition: background 140ms ease, color 140ms ease;
+  }
+
+  .pip-strip-return-btn:hover {
+    background: rgba(251, 191, 36, 0.2);
+    color: #fef3c7;
+  }
+
+  .pip-controls-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .pip-btn-primary,
+  .pip-btn-chip,
+  .pip-btn-icon {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 8px;
+  }
+}
+
+/* Scale down gracefully on ultra-compact heights (<= 110px) */
+@media (max-height: 110px) {
+  .pip-shell {
+    padding: 4px;
+    gap: 6px;
+  }
+
+  .pip-deck {
+    padding: 2px 5px;
+    gap: 4px;
+  }
+
+  .pip-clock {
+    font-size: 0.98rem;
+  }
+
+  .pip-strip-cheer {
+    display: none;
+  }
+
+  .pip-strip-return-btn {
+    width: 22px;
+    height: 22px;
+  }
+
+  .pip-btn-primary,
+  .pip-btn-chip,
+  .pip-btn-icon {
+    width: 26px;
+    height: 26px;
+    min-height: 26px;
+  }
+}
+
+/* Super-short AND narrow (<= 175px h & <= 240px w): hide secondary controls so nothing crowds */
+@media (max-height: 175px) and (max-width: 240px) {
+  .pip-secondary-ctrl {
+    display: none;
+  }
+
+  .pip-clock {
+    font-size: 0.92rem;
+  }
+}
+
+/* Super-short AND ultra-narrow (<= 175px h & <= 190px w): keep clean face tile + clock + Play/Pause */
+@media (max-height: 175px) and (max-width: 190px) {
+  .pip-stage {
+    max-width: 44%;
+  }
+
+  .pip-strip-return-btn {
+    display: none;
+  }
+
+  .pip-clock {
+    font-size: 0.84rem;
+  }
+
+  .pip-btn-primary,
+  .pip-btn-icon {
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
   }
 }
 
