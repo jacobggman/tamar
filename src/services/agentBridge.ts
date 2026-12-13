@@ -1,17 +1,22 @@
-import type { AgentFeedback, MilestoneEvent } from '../types/companion';
+import type { AgentFeedback, AgentSourceMode, MilestoneEvent } from '../types/companion';
 import { buildHourlyPhrase } from './hebrewVoice';
 
 /**
- * Clean adapter contract so a future live AI voice agent
- * (Gemini Live API, OpenAI Realtime API, or a Pipecat WebRTC/WebSocket backend)
+ * Clean adapter contract so a local in-browser AI agent (Qwen3 ONNX + Hebrew STT)
+ * or a future live cloud voice agent (Gemini Live / OpenAI Realtime / Pipecat)
  * can plug directly into Tamar without refactoring the UI or timer engine.
  */
 export interface CompanionAgentAdapter {
   readonly name: string;
-  readonly mode: 'local-stub' | 'realtime';
+  readonly mode: AgentSourceMode;
   connect(): Promise<void>;
   onAudioLevel(level: number, isSpeaking: boolean): void;
   onMilestone(event: MilestoneEvent): Promise<AgentFeedback | null>;
+  recordConversationTurn(
+    role: 'user' | 'assistant',
+    message: string,
+    source?: AgentSourceMode,
+  ): AgentFeedback;
   onFeedback(listener: (feedback: AgentFeedback) => void): () => void;
   disconnect(): Promise<void>;
 }
@@ -91,13 +96,16 @@ export class LocalStubCompanionAgent implements CompanionAgentAdapter {
 
   public async onMilestone(event: MilestoneEvent): Promise<AgentFeedback | null> {
     const phrase = buildHourlyPhrase({
+      kind: event.kind,
       hourNumber: event.hourNumber,
       isTest: event.isTest,
       isSessionComplete: event.isSessionComplete,
     });
 
     const suffix = event.isTest
-      ? ' (בדיקת עידוד)'
+      ? event.kind === 'half-hour'
+        ? ' (בדיקת 30 דק׳)'
+        : ' (בדיקת שעה)'
       : event.isDemo
         ? ' (מצב הדגמה)'
         : '';
@@ -105,7 +113,7 @@ export class LocalStubCompanionAgent implements CompanionAgentAdapter {
     const feedback: AgentFeedback = {
       id: createFeedbackId(),
       timestamp: Date.now(),
-      kind: event.isSessionComplete && event.hourNumber <= 0 ? 'session-complete' : 'milestone',
+      kind: event.kind === 'session-complete' ? 'session-complete' : 'milestone',
       message: `${phrase}${suffix}`,
       source: this.mode,
     };
@@ -119,6 +127,22 @@ export class LocalStubCompanionAgent implements CompanionAgentAdapter {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  public recordConversationTurn(
+    role: 'user' | 'assistant',
+    message: string,
+    source: AgentSourceMode = 'local-llm',
+  ): AgentFeedback {
+    const feedback: AgentFeedback = {
+      id: createFeedbackId(),
+      timestamp: Date.now(),
+      kind: role === 'user' ? 'user-speech' : 'ai-reply',
+      message,
+      source,
+    };
+    this.emit(feedback);
+    return feedback;
   }
 
   public async disconnect(): Promise<void> {

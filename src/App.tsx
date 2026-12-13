@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Clock3,
+  Eye,
+  EyeOff,
   Mic,
   MicOff,
   Minimize2,
@@ -17,6 +20,7 @@ import { AgentLogPanel } from './components/AgentLogPanel';
 import {
   CompanionAvatar,
   type CompanionAvatarHandle,
+  type VideoCelebrationKind,
 } from './components/CompanionAvatar';
 import { FloatingCompanionPip } from './components/FloatingCompanionPip';
 import { StudyTimerCard } from './components/StudyTimerCard';
@@ -43,9 +47,9 @@ import type {
 import { formatClock } from './utils/formatTime';
 
 const CELEBRATION_DURATION_MS = 6800;
-// Bumped to v2 so returning users default to the new live video companion (first entry in manifest.avatars)
 const STORAGE_KEY_SELECTED_AVATAR = 'tamar_selected_avatar_v2';
 const STORAGE_KEY_AUTO_PIP = 'tamar_auto_pip_v1';
+const STORAGE_KEY_TIMER_HIDDEN = 'tamar_timer_hidden_v1';
 
 function cleanCompanionName(rawName: string | undefined): string {
   const cleaned = (rawName || 'תמר').replace(/\s*\(חי\)\s*/g, '').trim();
@@ -74,24 +78,24 @@ function saveStoredAvatarId(id: string): void {
   }
 }
 
-function readStoredAutoPip(): boolean {
+function readStoredBoolean(key: string, defaultValue: boolean): boolean {
   if (typeof window === 'undefined') {
-    return true;
+    return defaultValue;
   }
   try {
-    const val = window.localStorage.getItem(STORAGE_KEY_AUTO_PIP);
-    return val === null ? true : val === 'true';
+    const val = window.localStorage.getItem(key);
+    return val === null ? defaultValue : val === 'true';
   } catch {
-    return true;
+    return defaultValue;
   }
 }
 
-function saveStoredAutoPip(enabled: boolean): void {
+function saveStoredBoolean(key: string, value: boolean): void {
   if (typeof window === 'undefined') {
     return;
   }
   try {
-    window.localStorage.setItem(STORAGE_KEY_AUTO_PIP, String(enabled));
+    window.localStorage.setItem(key, String(value));
   } catch {
     // Ignore storage restrictions
   }
@@ -104,7 +108,12 @@ export function App() {
     readStoredAvatarId(),
   );
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(true);
-  const [autoPipEnabled, setAutoPipEnabled] = useState<boolean>(() => readStoredAutoPip());
+  const [autoPipEnabled, setAutoPipEnabled] = useState<boolean>(() =>
+    readStoredBoolean(STORAGE_KEY_AUTO_PIP, true),
+  );
+  const [isTimerHidden, setIsTimerHidden] = useState<boolean>(() =>
+    readStoredBoolean(STORAGE_KEY_TIMER_HIDDEN, false),
+  );
   const [soundMuted, setSoundMuted] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
 
@@ -134,7 +143,7 @@ export function App() {
     return avatarHandleRef.current;
   }, []);
 
-  // Load dynamic assets manifest (live video companion + photorealistic portraits + Hebrew MP3)
+  // Load dynamic assets manifest (live video companion + photorealistic portraits + 30m/60m Hebrew MP3s)
   useEffect(() => {
     let active = true;
     void loadAssetManifest().then((loaded) => {
@@ -144,6 +153,7 @@ export function App() {
       setManifest(loaded);
       setManifestLoaded(true);
       hebrewVoice.setHourCompleteAudioUrl(loaded.hourCompleteAudio);
+      hebrewVoice.setHalfHourCompleteAudioUrl(loaded.halfHourCompleteAudio);
 
       const urls: Array<string | null | undefined> = [];
       for (const preset of loaded.avatars) {
@@ -223,15 +233,25 @@ export function App() {
       }
 
       const currentAvatar = activeAvatarRef.current;
+      const videoKind: VideoCelebrationKind | null =
+        event.kind === 'half-hour' ? 'half-hour' : event.kind === 'hour' ? 'hour' : null;
+      const hasBuiltInVideoClip =
+        videoKind === 'half-hour'
+          ? Boolean(currentAvatar.halfHourVideo || currentAvatar.celebratingVideo)
+          : videoKind === 'hour'
+            ? Boolean(currentAvatar.celebratingVideo)
+            : false;
+
       const shouldUseBuiltInVideoAudio =
         currentAvatar.type === 'video' &&
-        Boolean(currentAvatar.celebratingVideo) &&
         Boolean(currentAvatar.hasBuiltInAudio) &&
-        !(event.isSessionComplete && event.hourNumber <= 0);
+        videoKind !== null &&
+        hasBuiltInVideoClip;
 
       void agentRef.current?.onMilestone(event);
 
       const phrase = buildHourlyPhrase({
+        kind: event.kind,
         hourNumber: event.hourNumber,
         isTest: event.isTest,
         isSessionComplete: event.isSessionComplete,
@@ -239,7 +259,7 @@ export function App() {
 
       const activeHandle = getActiveVideoHandle();
 
-      if (shouldUseBuiltInVideoAudio && activeHandle) {
+      if (shouldUseBuiltInVideoAudio && videoKind && activeHandle) {
         // Stop any external voice synth & inactive video handle so there is NEVER double audio!
         hebrewVoice.stopSpeaking();
         if (activeHandle === pipAvatarHandleRef.current) {
@@ -253,6 +273,7 @@ export function App() {
 
         void activeHandle
           .playCelebrationVideo({
+            kind: videoKind,
             muted: soundMutedRef.current,
             onSpeakingStart: () => setIsTamarSpeaking(true),
             onSpeakingLevel: (level) => setSpeakingLevel(level),
@@ -273,6 +294,7 @@ export function App() {
 
             void hebrewVoice
               .speakHourlyEncouragement({
+                kind: event.kind,
                 hourNumber: event.hourNumber,
                 isDemo: event.isDemo,
                 isTest: event.isTest,
@@ -292,7 +314,7 @@ export function App() {
         return;
       }
 
-      // Photo companion (or non-hourly sub-hour session completion): chime + Hebrew voice clip
+      // Photo companion (or non-30m/60m session completion): chime + Hebrew voice clip
       setIsCelebrating(true);
       celebrationTimeoutRef.current = window.setTimeout(() => {
         setIsCelebrating(false);
@@ -300,6 +322,7 @@ export function App() {
 
       void hebrewVoice
         .speakHourlyEncouragement({
+          kind: event.kind,
           hourNumber: event.hourNumber,
           isDemo: event.isDemo,
           isTest: event.isTest,
@@ -320,12 +343,13 @@ export function App() {
   );
 
   const handleSessionComplete = useCallback(
-    (info: { elapsedMs: number; hitHourBoundary: boolean }) => {
-      if (info.hitHourBoundary) {
+    (info: { elapsedMs: number; hitMilestoneBoundary: boolean }) => {
+      if (info.hitMilestoneBoundary) {
         return;
       }
 
       triggerEncouragement({
+        kind: 'session-complete',
         hourNumber: 0,
         elapsedMs: info.elapsedMs,
         isDemo: false,
@@ -386,7 +410,7 @@ export function App() {
       wakeLock.activateFromGesture();
     }
     timer.start();
-    showBubbleTemporarily('יצאנו לדרך! אני לומדת איתך — אעודד אותך בכל שעה.', 4200);
+    showBubbleTemporarily('יצאנו לדרך! אני לומדת איתך — אעודד אותך בכל חצי שעה ושעה.', 4200);
   }, [getActiveVideoHandle, keepAwakeEnabled, wakeLock, timer, showBubbleTemporarily]);
 
   const handleResume = useCallback(() => {
@@ -441,6 +465,7 @@ export function App() {
       remainingMs: timer.remainingMs,
       progress: timer.progress,
       completedHours: displayedCompletedHours,
+      isTimerHidden,
       speechBubbleText: showDefaultGreeting ? null : customBubbleText,
       isMicActive: voiceListener.isListening,
       isUserSpeaking: voiceListener.isUserSpeaking,
@@ -530,7 +555,15 @@ export function App() {
   const handleToggleAutoPip = useCallback(() => {
     setAutoPipEnabled((prev) => {
       const next = !prev;
-      saveStoredAutoPip(next);
+      saveStoredBoolean(STORAGE_KEY_AUTO_PIP, next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleTimerHidden = useCallback(() => {
+    setIsTimerHidden((prev) => {
+      const next = !prev;
+      saveStoredBoolean(STORAGE_KEY_TIMER_HIDDEN, next);
       return next;
     });
   }, []);
@@ -549,9 +582,21 @@ export function App() {
     });
   }, []);
 
+  const handleTestHalfHourPraise = useCallback(() => {
+    hebrewVoice.unlockAudio();
+    triggerEncouragement({
+      kind: 'half-hour',
+      hourNumber: timer.sessionCompletedHours,
+      elapsedMs: timer.elapsedMs,
+      isDemo: demoMode,
+      isTest: true,
+    });
+  }, [demoMode, timer.elapsedMs, timer.sessionCompletedHours, triggerEncouragement]);
+
   const handleTestHourlyPraise = useCallback(() => {
     hebrewVoice.unlockAudio();
     triggerEncouragement({
+      kind: 'hour',
       hourNumber: Math.max(1, timer.sessionCompletedHours + 1),
       elapsedMs: timer.elapsedMs,
       isDemo: demoMode,
@@ -566,9 +611,9 @@ export function App() {
       const next = !prev;
       showBubbleTemporarily(
         next
-          ? 'מצב הדגמה הופעל: אעודד אותך כל 20 שניות כדי שתוכל לנסות מיד!'
-          : 'חזרנו למצב רגיל: עידוד קולי בכל שעה עגולה.',
-        4000,
+          ? 'מצב הדגמה הופעל: כל 20 שניות לסירוגין — עידוד חצי שעה ואז עידוד שעה!'
+          : 'חזרנו למצב רגיל: עידוד בחצי שעה ובכל שעה עגולה.',
+        4200,
       );
       return next;
     });
@@ -649,11 +694,32 @@ export function App() {
         <div className="top-bar-actions">
           <button
             type="button"
+            className={`status-pill-btn timer-vis-pill ${isTimerHidden ? 'is-hidden-state' : ''}`}
+            onClick={handleToggleTimerHidden}
+            aria-pressed={isTimerHidden}
+            aria-label={isTimerHidden ? 'הצג טיימר' : 'הסתר טיימר'}
+            title={
+              isTimerHidden
+                ? 'הצג שוב את הטיימר'
+                : 'הסתר את הטיימר במסך הראשי ובחלון הצף (העידוד הקולי ממשיך לפעול)'
+            }
+          >
+            {isTimerHidden ? (
+              <Eye size={15} aria-hidden="true" />
+            ) : (
+              <EyeOff size={15} aria-hidden="true" />
+            )}
+            <span>{isTimerHidden ? 'הצג טיימר' : 'הסתר טיימר'}</span>
+          </button>
+
+          <button
+            type="button"
             className={`status-pill-btn wake-pill ${wakeLock.isActive ? 'is-active' : ''} ${
               keepAwakeEnabled && !wakeLock.isActive ? 'is-standby' : ''
             }`}
             onClick={handleToggleKeepAwake}
             aria-pressed={keepAwakeEnabled}
+            aria-label={wakeLock.statusLabel}
             title={wakeLock.detailLabel}
           >
             {keepAwakeEnabled ? (
@@ -680,60 +746,122 @@ export function App() {
         </div>
       </header>
 
-      {/* Main balanced companion + study timer layout */}
+      {/* Main balanced companion + study timer layout (centers companion cleanly when timer hidden) */}
       <main className="main-workspace">
-        <div className="hero-grid">
-          <CompanionAvatar
-            ref={avatarHandleRef}
-            mood={companionMood}
-            activeAvatar={activeAvatar}
-            avatars={manifest.avatars}
-            onSelectAvatar={handleSelectAvatar}
-            audioLevel={reactiveAudioLevel}
-            soundMuted={soundMuted}
-            isFullscreen={fullscreen.isFullscreen}
-            onToggleFullscreen={fullscreen.toggleFullscreen}
-            isDocumentPipOpen={isDocumentPipOpen}
-            isPipOpen={pip.isOpen}
-            pipSupported={pip.isSupported}
-            autoPipEnabled={autoPipEnabled}
-            autoPipSupported={pip.isAutoPipSupported}
-            pipError={pip.error}
-            onTogglePip={() => {
-              hebrewVoice.unlockAudio();
-              void pip.togglePip();
-            }}
-            onReturnFromPip={pip.returnToTab}
-            onToggleAutoPip={handleToggleAutoPip}
-            isMicActive={voiceListener.isListening}
-            isUserSpeaking={voiceListener.isUserSpeaking}
-            isTamarSpeaking={isTamarSpeaking}
-            speechBubbleText={speechBubbleText}
-            micError={voiceListener.error}
-            micSupported={voiceListener.isSupported}
-            onToggleMic={() => {
-              hebrewVoice.unlockAudio();
-              void voiceListener.toggleListening();
-            }}
-          />
+        <div className={`hero-grid ${isTimerHidden ? 'is-timer-hidden' : ''}`}>
+          <div className="companion-column">
+            <CompanionAvatar
+              ref={avatarHandleRef}
+              mood={companionMood}
+              activeAvatar={activeAvatar}
+              avatars={manifest.avatars}
+              onSelectAvatar={handleSelectAvatar}
+              audioLevel={reactiveAudioLevel}
+              soundMuted={soundMuted}
+              isFullscreen={fullscreen.isFullscreen}
+              onToggleFullscreen={fullscreen.toggleFullscreen}
+              isDocumentPipOpen={isDocumentPipOpen}
+              isPipOpen={pip.isOpen}
+              pipSupported={pip.isSupported}
+              autoPipEnabled={autoPipEnabled}
+              autoPipSupported={pip.isAutoPipSupported}
+              pipError={pip.error}
+              onTogglePip={() => {
+                hebrewVoice.unlockAudio();
+                void pip.togglePip();
+              }}
+              onReturnFromPip={pip.returnToTab}
+              onToggleAutoPip={handleToggleAutoPip}
+              isMicActive={voiceListener.isListening}
+              isUserSpeaking={voiceListener.isUserSpeaking}
+              isTamarSpeaking={isTamarSpeaking}
+              speechBubbleText={speechBubbleText}
+              micError={voiceListener.error}
+              micSupported={voiceListener.isSupported}
+              onToggleMic={() => {
+                hebrewVoice.unlockAudio();
+                void voiceListener.toggleListening();
+              }}
+            />
 
-          <StudyTimerCard
-            status={timer.status}
-            totalDurationMs={timer.totalDurationMs}
-            elapsedMs={timer.elapsedMs}
-            remainingMs={timer.remainingMs}
-            progress={timer.progress}
-            completedHours={displayedCompletedHours}
-            nextMilestoneRemainingMs={timer.nextMilestoneRemainingMs}
-            demoMode={demoMode}
-            onSelectDurationMinutes={timer.setDurationMinutes}
-            onStart={handleStart}
-            onPause={handlePause}
-            onResume={handleResume}
-            onReset={handleReset}
-            onTestHourlyPraise={handleTestHourlyPraise}
-            onToggleDemoMode={handleToggleDemoMode}
-          />
+            {/* Compact peaceful study controls right below companion when timer is hidden */}
+            {isTimerHidden && (
+              <div className="hidden-timer-action-bar" role="region" aria-label="פקדי למידה מהירים">
+                <button
+                  type="button"
+                  className={`hidden-bar-primary ${isTimerRunning ? 'is-running' : ''}`}
+                  onClick={handlePrimaryTimerAction}
+                >
+                  {isTimerRunning ? (
+                    <>
+                      <Pause size={17} aria-hidden="true" />
+                      <span>השהה</span>
+                    </>
+                  ) : isTimerPaused ? (
+                    <>
+                      <Play size={17} aria-hidden="true" />
+                      <span>המשך</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play size={17} aria-hidden="true" />
+                      <span>{timer.status === 'completed' ? 'התחל שוב' : 'התחל'}</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="hidden-bar-btn is-praise"
+                  onClick={handleTestHalfHourPraise}
+                >
+                  <Clock3 size={15} aria-hidden="true" />
+                  <span>בדיקת 30 דק׳</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="hidden-bar-btn is-praise"
+                  onClick={handleTestHourlyPraise}
+                >
+                  <Sparkles size={15} aria-hidden="true" />
+                  <span>בדיקת שעה</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="hidden-bar-btn is-show-timer"
+                  onClick={handleToggleTimerHidden}
+                >
+                  <Eye size={15} aria-hidden="true" />
+                  <span>הצג טיימר</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!isTimerHidden && (
+            <StudyTimerCard
+              status={timer.status}
+              totalDurationMs={timer.totalDurationMs}
+              elapsedMs={timer.elapsedMs}
+              remainingMs={timer.remainingMs}
+              progress={timer.progress}
+              completedHours={displayedCompletedHours}
+              nextMilestoneRemainingMs={timer.nextMilestoneRemainingMs}
+              nextMilestoneKind={timer.nextMilestoneKind}
+              demoMode={demoMode}
+              onSelectDurationMinutes={timer.setDurationMinutes}
+              onStart={handleStart}
+              onPause={handlePause}
+              onResume={handleResume}
+              onReset={handleReset}
+              onHideTimer={handleToggleTimerHidden}
+              onTestHalfHourPraise={handleTestHalfHourPraise}
+              onTestHourlyPraise={handleTestHourlyPraise}
+              onToggleDemoMode={handleToggleDemoMode}
+            />
+          )}
         </div>
 
         <AgentLogPanel entries={feedEntries} agentMode="local-stub" />
@@ -755,6 +883,21 @@ export function App() {
             </button>
 
             <div className="fullscreen-top-end-actions">
+              <button
+                type="button"
+                className={`fullscreen-wake-dot-btn ${isTimerHidden ? 'is-timer-off' : ''}`}
+                onClick={handleToggleTimerHidden}
+                aria-pressed={isTimerHidden}
+                aria-label={isTimerHidden ? 'הצג טיימר' : 'הסתר טיימר'}
+                title={isTimerHidden ? 'הצג טיימר' : 'הסתר טיימר'}
+              >
+                {isTimerHidden ? (
+                  <Eye size={15} aria-hidden="true" />
+                ) : (
+                  <EyeOff size={15} aria-hidden="true" />
+                )}
+              </button>
+
               {pip.isSupported && (
                 <button
                   type="button"
@@ -787,14 +930,20 @@ export function App() {
             </div>
           </div>
 
-          <div className="fullscreen-bottom-pill" role="region" aria-label="שליטה בטיימר במסך מלא">
-            <div
-              className="fullscreen-pill-clock tabular-clock"
-              dir="ltr"
-              aria-label={`זמן נותר ${formatClock(timer.remainingMs)}`}
-            >
-              {formatClock(timer.remainingMs)}
-            </div>
+          <div
+            className={`fullscreen-bottom-pill ${isTimerHidden ? 'is-timer-hidden' : ''}`}
+            role="region"
+            aria-label="שליטה בטיימר במסך מלא"
+          >
+            {!isTimerHidden && (
+              <div
+                className="fullscreen-pill-clock tabular-clock"
+                dir="ltr"
+                aria-label={`זמן נותר ${formatClock(timer.remainingMs)}`}
+              >
+                {formatClock(timer.remainingMs)}
+              </div>
+            )}
 
             <div className="fullscreen-pill-actions">
               <button
@@ -824,8 +973,18 @@ export function App() {
               <button
                 type="button"
                 className="fullscreen-pill-icon is-praise"
+                onClick={handleTestHalfHourPraise}
+                aria-label="בדיקת 30 דק׳"
+                title="בדיקת עידוד 30 דק׳"
+              >
+                <Clock3 size={16} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="fullscreen-pill-icon is-praise"
                 onClick={handleTestHourlyPraise}
-                aria-label="בדיקת עידוד שעה"
+                aria-label="בדיקת שעה"
                 title="בדיקת עידוד שעה"
               >
                 <Sparkles size={16} aria-hidden="true" />
@@ -882,6 +1041,7 @@ export function App() {
             remainingMs={timer.remainingMs}
             progress={timer.progress}
             completedHours={displayedCompletedHours}
+            isTimerHidden={isTimerHidden}
             soundMuted={soundMuted}
             isMicActive={voiceListener.isListening}
             isUserSpeaking={voiceListener.isUserSpeaking}
@@ -890,6 +1050,8 @@ export function App() {
             speechBubbleText={pipSpeechBubbleText}
             onReturnToTab={pip.returnToTab}
             onPrimaryTimerAction={handlePrimaryTimerAction}
+            onToggleTimerHidden={handleToggleTimerHidden}
+            onTestHalfHourPraise={handleTestHalfHourPraise}
             onTestHourlyPraise={handleTestHourlyPraise}
             onToggleMic={() => {
               hebrewVoice.unlockAudio();

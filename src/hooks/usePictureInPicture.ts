@@ -35,6 +35,7 @@ export interface PipCanvasSnapshot {
   remainingMs: number;
   progress: number;
   completedHours: number;
+  isTimerHidden: boolean;
   speechBubbleText: string | null;
   isMicActive: boolean;
   isUserSpeaking: boolean;
@@ -543,11 +544,14 @@ export function usePictureInPicture(
       ctx.fillStyle = topGrad;
       ctx.fillRect(0, 0, w, 96);
 
-      const botGrad = ctx.createLinearGradient(0, h - 135, 0, h);
-      botGrad.addColorStop(0, 'rgba(6, 9, 22, 0)');
-      botGrad.addColorStop(1, 'rgba(6, 9, 22, 0.88)');
-      ctx.fillStyle = botGrad;
-      ctx.fillRect(0, h - 135, w, 135);
+      // Subtle bottom vignette only when timer HUD or celebration subtitle is shown
+      if (!snap.isTimerHidden || (snap.speechBubbleText && snap.mood === 'celebrating')) {
+        const botGrad = ctx.createLinearGradient(0, h - 135, 0, h);
+        botGrad.addColorStop(0, 'rgba(6, 9, 22, 0)');
+        botGrad.addColorStop(1, 'rgba(6, 9, 22, 0.88)');
+        ctx.fillStyle = botGrad;
+        ctx.fillRect(0, h - 135, w, 135);
+      }
 
       // Top-right RTL mood pill
       const moodText = `${snap.companionName} • ${getMoodShortLabel(snap.mood, snap.isUserSpeaking)}`;
@@ -591,7 +595,7 @@ export function usePictureInPicture(
         const subW = Math.min(w - 40, ctx.measureText(subText).width + 34);
         const subH = 38;
         const subX = (w - subW) / 2;
-        const subY = h - 126;
+        const subY = snap.isTimerHidden ? h - 56 : h - 126;
         drawRoundedRect(ctx, subX, subY, subW, subH, 14);
         ctx.fillStyle = 'rgba(48, 28, 16, 0.88)';
         ctx.fill();
@@ -607,67 +611,69 @@ export function usePictureInPicture(
         ctx.restore();
       }
 
-      // Bottom translucent Timer HUD bar
-      const hudX = 16;
-      const hudY = h - 78;
-      const hudW = w - 32;
-      const hudH = 62;
-      drawRoundedRect(ctx, hudX, hudY, hudW, hudH, 18);
-      ctx.fillStyle = 'rgba(11, 15, 35, 0.8)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 236, 209, 0.2)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
-      // Thin progress bar along bottom edge of HUD
-      const progTrackX = hudX + 14;
-      const progTrackY = hudY + hudH - 9;
-      const progTrackW = hudW - 28;
-      drawRoundedRect(ctx, progTrackX, progTrackY, progTrackW, 4, 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.fill();
-
-      if (snap.progress > 0) {
-        const fillW = Math.max(8, progTrackW * Math.min(1, snap.progress));
-        drawRoundedRect(ctx, progTrackX, progTrackY, fillW, 4, 2);
-        const barGrad = ctx.createLinearGradient(progTrackX, 0, progTrackX + fillW, 0);
-        barGrad.addColorStop(0, '#fbbf24');
-        barGrad.addColorStop(1, '#fb7185');
-        ctx.fillStyle = barGrad;
+      // Bottom translucent Timer HUD bar (completely omitted when isTimerHidden is true)
+      if (!snap.isTimerHidden) {
+        const hudX = 16;
+        const hudY = h - 78;
+        const hudW = w - 32;
+        const hudH = 62;
+        drawRoundedRect(ctx, hudX, hudY, hudW, hudH, 18);
+        ctx.fillStyle = 'rgba(11, 15, 35, 0.8)';
         ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 236, 209, 0.2)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Thin progress bar along bottom edge of HUD
+        const progTrackX = hudX + 14;
+        const progTrackY = hudY + hudH - 9;
+        const progTrackW = hudW - 28;
+        drawRoundedRect(ctx, progTrackX, progTrackY, progTrackW, 4, 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.fill();
+
+        if (snap.progress > 0) {
+          const fillW = Math.max(8, progTrackW * Math.min(1, snap.progress));
+          drawRoundedRect(ctx, progTrackX, progTrackY, fillW, 4, 2);
+          const barGrad = ctx.createLinearGradient(progTrackX, 0, progTrackX + fillW, 0);
+          barGrad.addColorStop(0, '#fbbf24');
+          barGrad.addColorStop(1, '#fb7185');
+          ctx.fillStyle = barGrad;
+          ctx.fill();
+        }
+
+        // Crisp LTR countdown clock on the left side of HUD
+        ctx.save();
+        ctx.direction = 'ltr';
+        ctx.font = '700 32px Rubik, Heebo, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#f8f5ef';
+        ctx.fillText(formatClock(snap.remainingMs), hudX + 18, hudY + 28);
+        ctx.restore();
+
+        // Right side RTL completed hours + timer status
+        ctx.save();
+        ctx.direction = 'rtl';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 17px Heebo, Arial, sans-serif';
+        ctx.fillStyle = '#fde68a';
+        ctx.fillText(`שעות שהושלמו: ${snap.completedHours}`, hudX + hudW - 18, hudY + 21);
+
+        ctx.font = '500 14px Heebo, Arial, sans-serif';
+        ctx.fillStyle = '#b9c1dc';
+        const statusStr =
+          snap.timerStatus === 'running'
+            ? 'הטיימר פעיל'
+            : snap.timerStatus === 'paused'
+              ? 'מושהה'
+              : snap.timerStatus === 'completed'
+                ? 'הסשן הושלם!'
+                : 'מוכן להתחלה';
+        ctx.fillText(statusStr, hudX + hudW - 18, hudY + 41);
+        ctx.restore();
       }
-
-      // Crisp LTR countdown clock on the left side of HUD
-      ctx.save();
-      ctx.direction = 'ltr';
-      ctx.font = '700 32px Rubik, Heebo, monospace';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#f8f5ef';
-      ctx.fillText(formatClock(snap.remainingMs), hudX + 18, hudY + 28);
-      ctx.restore();
-
-      // Right side RTL completed hours + timer status
-      ctx.save();
-      ctx.direction = 'rtl';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.font = '700 17px Heebo, Arial, sans-serif';
-      ctx.fillStyle = '#fde68a';
-      ctx.fillText(`שעות שהושלמו: ${snap.completedHours}`, hudX + hudW - 18, hudY + 21);
-
-      ctx.font = '500 14px Heebo, Arial, sans-serif';
-      ctx.fillStyle = '#b9c1dc';
-      const statusStr =
-        snap.timerStatus === 'running'
-          ? 'הטיימר פעיל'
-          : snap.timerStatus === 'paused'
-            ? 'מושהה'
-            : snap.timerStatus === 'completed'
-              ? 'הסשן הושלם!'
-              : 'מוכן להתחלה';
-      ctx.fillText(statusStr, hudX + hudW - 18, hudY + 41);
-      ctx.restore();
     };
 
     try {

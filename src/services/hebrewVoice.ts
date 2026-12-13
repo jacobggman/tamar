@@ -1,4 +1,7 @@
+import type { MilestoneKind } from '../types/companion';
+
 export interface SpeakEncouragementOptions {
+  kind?: MilestoneKind;
   hourNumber: number;
   isDemo?: boolean;
   isTest?: boolean;
@@ -15,15 +18,21 @@ export interface SpeakResult {
 }
 
 const DEFAULT_HOURLY_PHRASE = 'כל הכבוד! עברנו שעה, בואו נמשיך!';
+const DEFAULT_HALF_HOUR_PHRASE = 'חצי שעה מאחורינו! ממשיכים ככה!';
 
 export function buildHourlyPhrase(options: {
+  kind?: MilestoneKind;
   hourNumber: number;
   isTest?: boolean;
   isSessionComplete?: boolean;
 }): string {
-  const { hourNumber, isTest, isSessionComplete } = options;
+  const { kind, hourNumber, isTest, isSessionComplete } = options;
 
-  if (isSessionComplete && hourNumber <= 0) {
+  if (kind === 'half-hour') {
+    return DEFAULT_HALF_HOUR_PHRASE;
+  }
+
+  if (kind === 'session-complete' || (isSessionComplete && hourNumber <= 0)) {
     return 'סיימנו את הסשן! כל הכבוד על ההתמדה!';
   }
 
@@ -76,7 +85,6 @@ function scoreHebrewFemaleVoice(voice: SpeechSynthesisVoice): number {
     score += 20;
   }
 
-  // Strongly prefer natural Israeli female voices (e.g., Hila Neural, Carmit on iOS/macOS)
   const femaleKeywords = ['hila', 'carmit', 'sara', 'noa', 'tamar', 'maya', 'female', 'woman', 'הילה', 'כרמית'];
   const maleKeywords = ['avri', 'asaf', 'dan', 'male', 'man', 'אברי', 'אסף'];
 
@@ -99,12 +107,30 @@ function scoreHebrewFemaleVoice(voice: SpeechSynthesisVoice): number {
   return score;
 }
 
+type ClipSlotKey = 'hour' | 'half-hour';
+
+interface ClipSlot {
+  url: string | null;
+  rawBytes: ArrayBuffer | null;
+  decodedBuffer: AudioBuffer | null;
+  htmlAudio: HTMLAudioElement | null;
+}
+
+function createEmptySlot(): ClipSlot {
+  return {
+    url: null,
+    rawBytes: null,
+    decodedBuffer: null,
+    htmlAudio: null,
+  };
+}
+
 class HebrewVoiceService {
   private audioCtx: AudioContext | null = null;
-  private decodedBuffer: AudioBuffer | null = null;
-  private rawAudioBytes: ArrayBuffer | null = null;
-  private audioUrl: string | null = null;
-  private htmlAudio: HTMLAudioElement | null = null;
+  private clips: Record<ClipSlotKey, ClipSlot> = {
+    hour: createEmptySlot(),
+    'half-hour': createEmptySlot(),
+  };
   private audioUnlocked = false;
   private speechUnlocked = false;
   private activeSource: AudioBufferSourceNode | null = null;
@@ -112,16 +138,25 @@ class HebrewVoiceService {
   private syntheticTimer = 0;
 
   public setHourCompleteAudioUrl(url: string | null): void {
-    if (this.audioUrl === url) {
+    this.setClipUrl('hour', url);
+  }
+
+  public setHalfHourCompleteAudioUrl(url: string | null): void {
+    this.setClipUrl('half-hour', url);
+  }
+
+  private setClipUrl(key: ClipSlotKey, url: string | null): void {
+    const slot = this.clips[key];
+    if (slot.url === url) {
       return;
     }
 
-    this.audioUrl = url;
-    this.decodedBuffer = null;
-    this.rawAudioBytes = null;
+    slot.url = url;
+    slot.decodedBuffer = null;
+    slot.rawBytes = null;
 
     if (!url || typeof window === 'undefined') {
-      this.htmlAudio = null;
+      slot.htmlAudio = null;
       return;
     }
 
@@ -130,33 +165,35 @@ class HebrewVoiceService {
     audio.src = url;
     audio.setAttribute('playsinline', 'true');
     audio.setAttribute('webkit-playsinline', 'true');
-    this.htmlAudio = audio;
+    slot.htmlAudio = audio;
 
-    void this.prefetchAndDecode(url);
+    void this.prefetchAndDecode(key, url);
   }
 
-  private async prefetchAndDecode(url: string): Promise<void> {
+  private async prefetchAndDecode(key: ClipSlotKey, url: string): Promise<void> {
     try {
       const response = await fetch(url, { cache: 'force-cache' });
       if (!response.ok) {
         return;
       }
       const bytes = await response.arrayBuffer();
-      if (this.audioUrl !== url) {
+      const slot = this.clips[key];
+      if (slot.url !== url) {
         return;
       }
-      this.rawAudioBytes = bytes;
-      await this.tryDecodeBuffer();
+      slot.rawBytes = bytes;
+      await this.tryDecodeBuffer(key);
     } catch {
       // Fallback to HTMLAudioElement or speechSynthesis if fetch fails.
     }
   }
 
-  private async tryDecodeBuffer(): Promise<AudioBuffer | null> {
-    if (this.decodedBuffer) {
-      return this.decodedBuffer;
+  private async tryDecodeBuffer(key: ClipSlotKey): Promise<AudioBuffer | null> {
+    const slot = this.clips[key];
+    if (slot.decodedBuffer) {
+      return slot.decodedBuffer;
     }
-    if (!this.rawAudioBytes) {
+    if (!slot.rawBytes) {
       return null;
     }
     const ctx = this.ensureAudioContext();
@@ -164,10 +201,9 @@ class HebrewVoiceService {
       return null;
     }
     try {
-      // Copy buffer because decodeAudioData detaches the passed ArrayBuffer
-      const copy = this.rawAudioBytes.slice(0);
-      this.decodedBuffer = await ctx.decodeAudioData(copy);
-      return this.decodedBuffer;
+      const copy = slot.rawBytes.slice(0);
+      slot.decodedBuffer = await ctx.decodeAudioData(copy);
+      return slot.decodedBuffer;
     } catch {
       return null;
     }
@@ -191,8 +227,8 @@ class HebrewVoiceService {
 
   /**
    * MUST be invoked synchronously inside a user tap/click handler (Start, Resume, Test)
-   * so iOS Safari unlocks Web Audio, HTMLAudioElement, and speechSynthesis for the
-   * 60-minute milestone callback.
+   * so iOS Safari unlocks Web Audio, both HTMLAudioElements, and speechSynthesis for
+   * 30-minute and 60-minute milestone callbacks.
    */
   public unlockAudio(): void {
     const ctx = this.ensureAudioContext();
@@ -214,29 +250,34 @@ class HebrewVoiceService {
         }
       }
 
-      if (this.rawAudioBytes && !this.decodedBuffer) {
-        void this.tryDecodeBuffer();
+      for (const key of ['hour', 'half-hour'] as const) {
+        const slot = this.clips[key];
+        if (slot.rawBytes && !slot.decodedBuffer) {
+          void this.tryDecodeBuffer(key);
+        }
       }
     }
 
-    // Prime HTMLAudioElement fallback silently during user gesture
-    if (this.htmlAudio && this.htmlAudio.paused && this.htmlAudio.currentTime === 0) {
-      const audio = this.htmlAudio;
-      const prevMuted = audio.muted;
-      audio.muted = true;
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.then === 'function') {
-        playPromise
-          .then(() => {
-            audio.pause();
-            audio.currentTime = 0;
-            audio.muted = prevMuted;
-          })
-          .catch(() => {
-            audio.muted = prevMuted;
-          });
-      } else {
-        audio.muted = prevMuted;
+    // Prime both HTMLAudioElement fallbacks silently during user gesture
+    for (const key of ['hour', 'half-hour'] as const) {
+      const audio = this.clips[key].htmlAudio;
+      if (audio && audio.paused && audio.currentTime === 0) {
+        const prevMuted = audio.muted;
+        audio.muted = true;
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              audio.pause();
+              audio.currentTime = 0;
+              audio.muted = prevMuted;
+            })
+            .catch(() => {
+              audio.muted = prevMuted;
+            });
+        } else {
+          audio.muted = prevMuted;
+        }
       }
     }
 
@@ -276,12 +317,15 @@ class HebrewVoiceService {
       }
       this.activeSource = null;
     }
-    if (this.htmlAudio && !this.htmlAudio.paused) {
-      try {
-        this.htmlAudio.pause();
-        this.htmlAudio.currentTime = 0;
-      } catch {
-        // Ignore
+    for (const key of ['hour', 'half-hour'] as const) {
+      const audio = this.clips[key].htmlAudio;
+      if (audio && !audio.paused) {
+        try {
+          audio.pause();
+          audio.currentTime = 0;
+        } catch {
+          // Ignore
+        }
       }
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -295,7 +339,6 @@ class HebrewVoiceService {
 
   /**
    * Plays a warm, pleasant musical celebration chime via Web Audio API.
-   * Works reliably offline and across all browsers even without Hebrew TTS voices.
    */
   public async playCelebrationChime(): Promise<boolean> {
     const ctx = this.ensureAudioContext();
@@ -309,7 +352,6 @@ class HebrewVoiceService {
       }
 
       const now = ctx.currentTime + 0.02;
-      // Warm major-9th ascending marimba/bell chime: C5, E5, G5, B5, D6
       const notes = [
         { freq: 523.25, delay: 0.0, duration: 0.42, gain: 0.12 },
         { freq: 659.25, delay: 0.09, duration: 0.45, gain: 0.13 },
@@ -386,7 +428,12 @@ class HebrewVoiceService {
   public async speakHourlyEncouragement(
     options: SpeakEncouragementOptions,
   ): Promise<SpeakResult> {
+    const kind: MilestoneKind =
+      options.kind ??
+      (options.isSessionComplete && options.hourNumber <= 0 ? 'session-complete' : 'hour');
+
     const phrase = buildHourlyPhrase({
+      kind,
       hourNumber: options.hourNumber,
       isTest: options.isTest,
       isSessionComplete: options.isSessionComplete,
@@ -403,20 +450,18 @@ class HebrewVoiceService {
     // Always play the warm celebratory chime immediately
     void this.playCelebrationChime();
 
-    // Small breath after the chime opening before Tamar's voice enters
     await new Promise<void>((resolve) => window.setTimeout(resolve, 260));
 
-    // Prefer the pre-generated natural Israeli Hebrew voice clip for hourly milestones
-    const usePreGeneratedClip =
-      Boolean(this.audioUrl) && !(options.isSessionComplete && options.hourNumber <= 0);
+    const clipKey: ClipSlotKey | null =
+      kind === 'half-hour' ? 'half-hour' : kind === 'hour' ? 'hour' : null;
 
-    if (usePreGeneratedClip) {
-      const playedWebAudio = await this.playDecodedMp3WithAnalyser(options);
+    if (clipKey && this.clips[clipKey].url) {
+      const playedWebAudio = await this.playDecodedMp3WithAnalyser(clipKey, options);
       if (playedWebAudio) {
         return { phrase, channel: 'mp3-webaudio' };
       }
 
-      const playedElement = await this.playHtmlAudioFallback(options);
+      const playedElement = await this.playHtmlAudioFallback(clipKey, options);
       if (playedElement) {
         return { phrase, channel: 'mp3-element' };
       }
@@ -428,13 +473,13 @@ class HebrewVoiceService {
       return { phrase, channel: 'speech-synthesis' };
     }
 
-    // Final graceful fallback: warm chime + animated visual cadence
     options.onSpeakingStart?.();
     this.startSyntheticSpeakingPulse(2800, options.onSpeakingLevel, options.onSpeakingEnd);
     return { phrase, channel: 'chime-only' };
   }
 
   private async playDecodedMp3WithAnalyser(
+    key: ClipSlotKey,
     options: SpeakEncouragementOptions,
   ): Promise<boolean> {
     const ctx = this.ensureAudioContext();
@@ -450,7 +495,7 @@ class HebrewVoiceService {
       }
     }
 
-    const buffer = await this.tryDecodeBuffer();
+    const buffer = await this.tryDecodeBuffer(key);
     if (!buffer) {
       return false;
     }
@@ -513,12 +558,15 @@ class HebrewVoiceService {
     });
   }
 
-  private async playHtmlAudioFallback(options: SpeakEncouragementOptions): Promise<boolean> {
-    if (!this.htmlAudio) {
+  private async playHtmlAudioFallback(
+    key: ClipSlotKey,
+    options: SpeakEncouragementOptions,
+  ): Promise<boolean> {
+    const audio = this.clips[key].htmlAudio;
+    if (!audio) {
       return false;
     }
 
-    const audio = this.htmlAudio;
     try {
       audio.muted = false;
       audio.volume = 1;
@@ -613,7 +661,6 @@ class HebrewVoiceService {
           finish();
         };
 
-        // Guard against browsers where speechSynthesis never fires onstart
         window.setTimeout(() => {
           if (!started && !finished) {
             if (synth.speaking) {

@@ -8,8 +8,9 @@
 
 **תמר** היא מלוות למידה בעברית המותאמת לאייפון ולמחשב:
 - **טיימר לימודים מדויק (`Date.now`)**: בחירה מהירה (30 דק׳, שעה, שעה וחצי, שעתיים, 3 שעות) או זמן מותאם אישית, טבעת התקדמות ומד שעות שהושלמו.
-- **עידוד קולי בעברית בכל שעה עגולה**: *"כל הכבוד! עברנו שעה, בואו נמשיך!"* — מנגנת הקלטה טבעית בקול נשי בעברית (`assets/hour-complete.mp3`) יחד עם צליל חגיגי נעים, עם גיבוי אוטומטי ל־`speechSynthesis` בעברית ובועת דיבור מונפשת.
-- **מצב הדגמה ובדיקה מיידית**: כפתור **"בדיקת עידוד שעה"** ומתג **"מצב הדגמה (20 שניות)"** להתנסות מיידית בלי לחכות שעה.
+- **עידוד קולי ווידאו אמיתי בחצי שעה ובכל שעה עגולה**: *"חצי שעה מאחורינו! ממשיכים ככה!"* (30 דק׳, 90 דק׳...) ו־*"כל הכבוד! עברנו שעה, בואו נמשיך!"* (60 דק׳, 120 דק׳...) — בווידאו החי של נועה ובאודיו טבעי גם לאווטארים הפוטוריאליסטיים, עם גיבוי אוטומטי ל־`speechSynthesis` ובועת דיבור מונפשת.
+- **הסתר / הצג טיימר (`הסתר טיימר` / `הצג טיימר`)**: בלחיצה אחת אפשר להעלים לגמרי את ספרות הטיימר במסך הראשי, במסך המלא ובחלון הצף כדי ללמוד בשקט מלא מול נועה — בזמן שהעידוד ב־30 דק׳ וב־60 דק׳ ממשיך לפעול אוטומטית.
+- **מצב הדגמה ובדיקה מיידית**: כפתורי **"בדיקת 30 דק׳"**, **"בדיקת שעה"** ומתג **"מצב הדגמה (20 שניות)"** (לסירוגין 30 דק׳ / שעה כל 20 שניות) להתנסות מיידית.
 - **חלון צף מעל הכל (כמו Google Meet — Document Picture-in-Picture)**: כפתור **`חלון צף`** ישירות על הווידאו (ומתג **"חלון צף אוטומטי במעבר טאב"**) משאיר את נועה, הטיימר והכפתורים מעל כל לשונית או כשהדפדפן ממוזער ב־Chrome/Edge, עם גיבוי אוטומטי של Canvas Video PiP (Safari Desktop/Firefox) ו־Native Video PiP באייפון.
 - **מצב מסך מלא לווידאו (דסקטופ + אייפון)**: כפתור **`מסך מלא`** ישירות על גבי מסגרת הווידאו מרחיב את נועה למסך מלא מקצה לקצה (`100vw × 100dvh`) עם פס בקרה צף ומינימלי (`Escape` או `יציאה` לחזרה חלקה ללא עצירת הווידאו).
 - **שמירת מסך דלוק לאייפון ולמחשב**: Screen Wake Lock API עם חידוש אוטומטי בחזרה לטאב, בתוספת גיבוי וידאו שקט מוטמע (`playsInline muted loop`) לתאימות מקסימלית ב־iOS Safari.
@@ -21,9 +22,11 @@
 ## Key Features
 
 1. **Drift-Free Countdown Study Timer**: Wall-clock timestamp math (`Date.now()`) immune to iOS Safari / background tab timer throttling, with quick presets (`30m` – `3h`), custom hours/minutes stepper, elapsed time readout, and completed hours badge.
-2. **Hourly Hebrew Voice Encouragement**:
-   - Preloads `./assets/hour-complete.mp3` (decoded via Web Audio `AnalyserNode` for smooth audio-reactive avatar glow) with HTMLAudioElement + female `he-IL` `speechSynthesis` fallback and a warm Web Audio celebration chime.
-   - Synchronous iOS Safari audio unlock on **התחל / המשך / בדיקת עידוד שעה** taps so hourly praise plays reliably 60 minutes later.
+2. **Half-Hour & Hourly Hebrew Voice/Video Encouragement**:
+   - Fires automatically at every 30-minute mark (`30m, 90m, 150m...` — *"חצי שעה מאחורינו! ממשיכים ככה!"*) and every 60-minute mark (`60m, 120m...` — *"כל הכבוד! עברנו שעה, בואו נמשיך!"*), alternating every 20s in Demo Mode (`20s -> 30m`, `40s -> 1h`).
+   - Pre-primes both `video-half-hour.mp4` and `video-celebrating.mp4` synchronously inside user gestures for iPhone Safari, and preloads `half-hour-complete.mp3` + `hour-complete.mp3` for photo presets with female `he-IL` `speechSynthesis` + Web Audio chime fallback.
+3. **Hide / Show Timer Everywhere (`הסתר טיימר` / `הצג טיימר`)**:
+   - Persisted toggle synced across the main page (centers the companion with quick Start/Pause/Test controls), fullscreen HUD, Document PiP floating window (100% pure unobstructed face when unhovered, zero timer text in all 3 sizes), and Canvas Video PiP fallback.
 3. **iPhone & Desktop Keep-Awake (`useWakeLock`)**:
    - Uses the native Screen Wake Lock API (`navigator.wakeLock.request('screen')`) with automatic `visibilitychange` re-acquisition.
    - Pairs with an embedded minimal silent inline H.264 `<video playsInline muted loop>` fallback triggered inside the Start user gesture for iOS Safari / standalone PWA reliability.

@@ -21,7 +21,10 @@ import {
 import { preloadImage } from '../services/assetManifest';
 import type { AvatarPreset, CompanionMood } from '../types/companion';
 
+export type VideoCelebrationKind = 'half-hour' | 'hour';
+
 export interface PlayCelebrationVideoOptions {
+  kind?: VideoCelebrationKind;
   muted: boolean;
   onSpeakingStart?: () => void;
   onSpeakingLevel?: (level: number) => void;
@@ -93,6 +96,8 @@ function getMoodLabel(mood: CompanionMood, isMicActive: boolean, isUserSpeaking:
   switch (mood) {
     case 'celebrating':
       return 'כל הכבוד! 🎉';
+    case 'thinking':
+      return 'חושבת על תשובה...';
     case 'listening':
       return isUserSpeaking ? 'מקשיבה לך...' : 'מאזינה לך...';
     case 'studying':
@@ -289,13 +294,14 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
     const [loadedUrls, setLoadedUrls] = useState<Record<string, boolean>>({});
     const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
 
-    // Dual-video companion state
-    const [isCelebrationVideoActive, setIsCelebrationVideoActive] = useState(false);
+    // Dual-milestone video companion state ('half-hour' | 'hour' | null)
+    const [activeVideoKind, setActiveVideoKind] = useState<VideoCelebrationKind | null>(null);
     const [needsTapToUnmute, setNeedsTapToUnmute] = useState(false);
 
     const idleVideoRef = useRef<HTMLVideoElement | null>(null);
+    const halfHourVideoRef = useRef<HTMLVideoElement | null>(null);
     const celebratingVideoRef = useRef<HTMLVideoElement | null>(null);
-    const celebrationActiveRef = useRef(false);
+    const activeVideoKindRef = useRef<VideoCelebrationKind | null>(null);
     const celebrationGuardTimerRef = useRef(0);
     const celebrationPulseTimerRef = useRef(0);
     const celebrationCallbacksRef = useRef<{
@@ -305,7 +311,20 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
 
     const isVideoMode =
       activeAvatar.type === 'video' &&
-      Boolean(activeAvatar.idleVideo || activeAvatar.celebratingVideo);
+      Boolean(activeAvatar.idleVideo || activeAvatar.halfHourVideo || activeAvatar.celebratingVideo);
+
+    const getMilestoneVideoEl = useCallback(
+      (kind: VideoCelebrationKind | null): HTMLVideoElement | null => {
+        if (kind === 'half-hour') {
+          return halfHourVideoRef.current ?? celebratingVideoRef.current;
+        }
+        if (kind === 'hour') {
+          return celebratingVideoRef.current ?? halfHourVideoRef.current;
+        }
+        return null;
+      },
+      [],
+    );
 
     const clearCelebrationTimers = useCallback(() => {
       if (celebrationGuardTimerRef.current) {
@@ -321,18 +340,19 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
     const finishCelebrationPlayback = useCallback(
       (notifyEnded: boolean) => {
         clearCelebrationTimers();
-        const wasActive = celebrationActiveRef.current;
-        celebrationActiveRef.current = false;
-        setIsCelebrationVideoActive(false);
+        const wasActive = activeVideoKindRef.current !== null;
+        activeVideoKindRef.current = null;
+        setActiveVideoKind(null);
         setNeedsTapToUnmute(false);
 
-        const celebVideo = celebratingVideoRef.current;
-        if (celebVideo) {
-          try {
-            celebVideo.pause();
-            celebVideo.currentTime = 0;
-          } catch {
-            // Ignore seek/pause errors during teardown
+        for (const vid of [halfHourVideoRef.current, celebratingVideoRef.current]) {
+          if (vid) {
+            try {
+              vid.pause();
+              vid.currentTime = 0;
+            } catch {
+              // Ignore seek/pause errors during teardown
+            }
           }
         }
 
@@ -356,6 +376,37 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
       finishCelebrationPlayback(false);
     }, [finishCelebrationPlayback]);
 
+    const primeSingleVideo = useCallback(
+      (vid: HTMLVideoElement | null, kind: VideoCelebrationKind) => {
+        if (!vid || activeVideoKindRef.current === kind) {
+          return;
+        }
+        const prevMuted = vid.muted;
+        vid.muted = true;
+        const playPromise = vid.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              if (activeVideoKindRef.current !== kind) {
+                vid.pause();
+                try {
+                  vid.currentTime = 0;
+                } catch {
+                  // Ignore if metadata not loaded yet
+                }
+                vid.muted = prevMuted;
+              }
+            })
+            .catch(() => {
+              if (activeVideoKindRef.current !== kind) {
+                vid.muted = prevMuted;
+              }
+            });
+        }
+      },
+      [],
+    );
+
     const primeCelebrationVideo = useCallback(() => {
       const idleVideo = idleVideoRef.current;
       if (idleVideo && idleVideo.paused) {
@@ -363,47 +414,36 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
         void idleVideo.play().catch(() => undefined);
       }
 
-      const celebVideo = celebratingVideoRef.current;
-      if (!celebVideo || celebrationActiveRef.current) {
-        return;
-      }
-
-      // Synchronously play muted then pause+reset inside user tap so iOS Safari
-      // marks this <video> element as gesture-unlocked for unmuted playback 60 min later.
-      const prevMuted = celebVideo.muted;
-      celebVideo.muted = true;
-      const playPromise = celebVideo.play();
-      if (playPromise && typeof playPromise.then === 'function') {
-        playPromise
-          .then(() => {
-            if (!celebrationActiveRef.current) {
-              celebVideo.pause();
-              try {
-                celebVideo.currentTime = 0;
-              } catch {
-                // Ignore if metadata not loaded yet
-              }
-              celebVideo.muted = prevMuted;
-            }
-          })
-          .catch(() => {
-            if (!celebrationActiveRef.current) {
-              celebVideo.muted = prevMuted;
-            }
-          });
-      }
-    }, []);
+      // Synchronously prime BOTH 30m and 60m videos on Start/Resume/Test taps for iOS Safari unlock
+      primeSingleVideo(halfHourVideoRef.current, 'half-hour');
+      primeSingleVideo(celebratingVideoRef.current, 'hour');
+    }, [primeSingleVideo]);
 
     const playCelebrationVideo = useCallback(
       async (options: PlayCelebrationVideoOptions): Promise<PlayCelebrationVideoResult> => {
-        const celebVideo = celebratingVideoRef.current;
-        if (!isVideoMode || !celebVideo || !activeAvatar.celebratingVideo) {
+        const requestedKind: VideoCelebrationKind = options.kind ?? 'hour';
+        const targetVideo = getMilestoneVideoEl(requestedKind);
+        const resolvedKind: VideoCelebrationKind =
+          targetVideo === halfHourVideoRef.current ? 'half-hour' : 'hour';
+
+        if (!isVideoMode || !targetVideo) {
           return { started: false, mutedFallback: false };
         }
 
-        // Reset any previous celebration cleanly before starting the new run
+        // Stop the other milestone video if switching directly from 30m <-> 60m test
+        const otherVideo =
+          resolvedKind === 'half-hour' ? celebratingVideoRef.current : halfHourVideoRef.current;
+        if (otherVideo && !otherVideo.paused) {
+          try {
+            otherVideo.pause();
+            otherVideo.currentTime = 0;
+          } catch {
+            // Ignore
+          }
+        }
+
         clearCelebrationTimers();
-        celebrationActiveRef.current = true;
+        activeVideoKindRef.current = resolvedKind;
         celebrationCallbacksRef.current = {
           onSpeakingLevel: options.onSpeakingLevel,
           onEnded: options.onEnded,
@@ -411,18 +451,18 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
         setNeedsTapToUnmute(false);
 
         try {
-          celebVideo.currentTime = 0;
+          targetVideo.currentTime = 0;
         } catch {
           // Ignore if video hasn't buffered frame 0 yet
         }
 
-        celebVideo.muted = options.muted;
-        celebVideo.volume = 1;
+        targetVideo.muted = options.muted;
+        targetVideo.volume = 1;
 
         const startSpeakingPulse = () => {
           const startedAt = Date.now();
           celebrationPulseTimerRef.current = window.setInterval(() => {
-            if (!celebrationActiveRef.current) {
+            if (activeVideoKindRef.current === null) {
               return;
             }
             const t = Date.now() - startedAt;
@@ -437,8 +477,8 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
 
         const armSafetyGuard = () => {
           const durationMs =
-            Number.isFinite(celebVideo.duration) && celebVideo.duration > 0.5
-              ? Math.round(celebVideo.duration * 1000) + 2000
+            Number.isFinite(targetVideo.duration) && targetVideo.duration > 0.5
+              ? Math.round(targetVideo.duration * 1000) + 2000
               : 7_500;
           celebrationGuardTimerRef.current = window.setTimeout(() => {
             finishCelebrationPlayback(true);
@@ -446,20 +486,18 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
         };
 
         try {
-          await celebVideo.play();
-          setIsCelebrationVideoActive(true);
+          await targetVideo.play();
+          setActiveVideoKind(resolvedKind);
           options.onSpeakingStart?.();
           startSpeakingPulse();
           armSafetyGuard();
           return { started: true, mutedFallback: false };
         } catch {
-          // Browser blocked unmuted autoplay (e.g. timer fired without prior Start unlock):
-          // retry muted + offer an instant 1-tap unmute pill on the video!
           if (!options.muted) {
             try {
-              celebVideo.muted = true;
-              await celebVideo.play();
-              setIsCelebrationVideoActive(true);
+              targetVideo.muted = true;
+              await targetVideo.play();
+              setActiveVideoKind(resolvedKind);
               setNeedsTapToUnmute(true);
               options.onSpeakingStart?.();
               startSpeakingPulse();
@@ -470,27 +508,22 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
             }
           }
 
-          celebrationActiveRef.current = false;
+          activeVideoKindRef.current = null;
           celebrationCallbacksRef.current = {};
-          setIsCelebrationVideoActive(false);
+          setActiveVideoKind(null);
           return { started: false, mutedFallback: false };
         }
       },
-      [
-        isVideoMode,
-        activeAvatar.celebratingVideo,
-        clearCelebrationTimers,
-        finishCelebrationPlayback,
-      ],
+      [isVideoMode, getMilestoneVideoEl, clearCelebrationTimers, finishCelebrationPlayback],
     );
 
     const getMediaElements = useCallback(
       () => ({
         idleVideo: idleVideoRef.current,
-        celebratingVideo: celebratingVideoRef.current,
-        isCelebrationVideoActive: celebrationActiveRef.current,
+        celebratingVideo: getMilestoneVideoEl(activeVideoKindRef.current ?? 'hour'),
+        isCelebrationVideoActive: activeVideoKindRef.current !== null,
       }),
-      [],
+      [getMilestoneVideoEl],
     );
 
     useImperativeHandle(
@@ -504,20 +537,20 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
       [primeCelebrationVideo, playCelebrationVideo, stopCelebrationVideo, getMediaElements],
     );
 
-    // Sync top-bar mute toggle live with an actively playing celebration video
+    // Sync top-bar mute toggle live with whichever milestone video is actively playing
     useEffect(() => {
-      const celebVideo = celebratingVideoRef.current;
-      if (celebVideo && celebrationActiveRef.current) {
-        celebVideo.muted = soundMuted;
+      const activeVid = getMilestoneVideoEl(activeVideoKindRef.current);
+      if (activeVid && activeVideoKindRef.current !== null) {
+        activeVid.muted = soundMuted;
         if (soundMuted) {
           setNeedsTapToUnmute(false);
         }
       }
-    }, [soundMuted]);
+    }, [soundMuted, getMilestoneVideoEl]);
 
     // Stop celebration video cleanly if user switches away from video preset
     useEffect(() => {
-      if (!isVideoMode && celebrationActiveRef.current) {
+      if (!isVideoMode && activeVideoKindRef.current !== null) {
         finishCelebrationPlayback(false);
       }
     }, [isVideoMode, finishCelebrationPlayback]);
@@ -581,17 +614,21 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
     ]);
 
     const handleTapToUnmute = () => {
-      const celebVideo = celebratingVideoRef.current;
-      if (celebVideo) {
-        celebVideo.muted = false;
-        celebVideo.volume = 1;
-        void celebVideo.play().catch(() => undefined);
+      const activeVid = getMilestoneVideoEl(activeVideoKindRef.current);
+      if (activeVid) {
+        activeVid.muted = false;
+        activeVid.volume = 1;
+        void activeVid.play().catch(() => undefined);
       }
       setNeedsTapToUnmute(false);
     };
 
     const targetPortrait: PortraitKey =
-      mood === 'celebrating' ? 'celebrating' : mood === 'listening' ? 'listening' : 'idle';
+      mood === 'celebrating'
+        ? 'celebrating'
+        : mood === 'listening' || mood === 'thinking'
+          ? 'listening'
+          : 'idle';
 
     const resolveActiveUrlForAvatar = (preset: AvatarPreset): PortraitKey | null => {
       const targetSrc = preset[targetPortrait];
@@ -745,25 +782,58 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
                     />
                   )}
 
-                  {/* Pixel-locked stacked celebrating video with built-in Hebrew audio */}
+                  {/* Pixel-locked stacked 30-minute milestone video with built-in Hebrew audio */}
+                  {activeAvatar.halfHourVideo && (
+                    <video
+                      ref={halfHourVideoRef}
+                      className={`avatar-video avatar-video-half-hour ${
+                        activeVideoKind === 'half-hour' ? 'is-active' : ''
+                      }`}
+                      src={activeAvatar.halfHourVideo}
+                      poster={activeAvatar.poster || undefined}
+                      playsInline
+                      preload="auto"
+                      onEnded={() => {
+                        if (activeVideoKindRef.current === 'half-hour') {
+                          finishCelebrationPlayback(true);
+                        }
+                      }}
+                      onError={() => {
+                        if (activeVideoKindRef.current === 'half-hour') {
+                          finishCelebrationPlayback(true);
+                        }
+                      }}
+                      aria-label={`${companionName} מעודדת אותך: חצי שעה מאחורינו, ממשיכים ככה`}
+                    />
+                  )}
+
+                  {/* Pixel-locked stacked 60-minute celebrating video with built-in Hebrew audio */}
                   {activeAvatar.celebratingVideo && (
                     <video
                       ref={celebratingVideoRef}
                       className={`avatar-video avatar-video-celebrating ${
-                        isCelebrationVideoActive ? 'is-active' : ''
+                        activeVideoKind === 'hour' ? 'is-active' : ''
                       }`}
                       src={activeAvatar.celebratingVideo}
                       poster={activeAvatar.poster || undefined}
                       playsInline
                       preload="auto"
-                      onEnded={() => finishCelebrationPlayback(true)}
-                      onError={() => finishCelebrationPlayback(true)}
+                      onEnded={() => {
+                        if (activeVideoKindRef.current === 'hour') {
+                          finishCelebrationPlayback(true);
+                        }
+                      }}
+                      onError={() => {
+                        if (activeVideoKindRef.current === 'hour') {
+                          finishCelebrationPlayback(true);
+                        }
+                      }}
                       aria-label={`${companionName} מעודדת אותך: עברנו שעה, ממשיכים הלאה`}
                     />
                   )}
 
                   {/* One-tap unmute overlay if browser blocked unmuted autoplay */}
-                  {needsTapToUnmute && isCelebrationVideoActive && (
+                  {needsTapToUnmute && activeVideoKind !== null && (
                     <button
                       type="button"
                       className="video-unmute-pill"

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MilestoneEvent, TimerStatus } from '../types/companion';
 
-const ONE_HOUR_MS = 60 * 60 * 1000;
+const HALF_HOUR_MS = 30 * 60 * 1000;
 const DEMO_INTERVAL_MS = 20 * 1000;
 const STORAGE_KEY_COMPLETED_HOURS = 'tamar_completed_hours_v1';
 
@@ -9,7 +9,7 @@ export interface StudyTimerOptions {
   initialDurationMinutes?: number;
   demoMode: boolean;
   onMilestone: (event: MilestoneEvent) => void;
-  onSessionComplete: (event: { elapsedMs: number; hitHourBoundary: boolean }) => void;
+  onSessionComplete: (event: { elapsedMs: number; hitMilestoneBoundary: boolean }) => void;
 }
 
 export interface StudyTimerState {
@@ -21,6 +21,7 @@ export interface StudyTimerState {
   sessionCompletedHours: number;
   totalCompletedHours: number;
   nextMilestoneRemainingMs: number;
+  nextMilestoneKind: 'half-hour' | 'hour';
   setDurationMinutes: (minutes: number) => void;
   start: () => void;
   pause: () => void;
@@ -57,6 +58,8 @@ function saveStoredCompletedHours(hours: number): void {
 /**
  * Wall-clock (Date.now()) countdown study timer.
  * Immune to iOS Safari / background tab timer throttling drift.
+ * Fires alternating 30-minute ('half-hour') and 60-minute ('hour') milestones
+ * (or alternating every 20s in Demo Mode: 20s -> half-hour, 40s -> hour, 60s -> half-hour...).
  */
 export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
   const { initialDurationMinutes = 60, demoMode, onMilestone, onSessionComplete } = options;
@@ -75,7 +78,8 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
   const startedAtMsRef = useRef<number | null>(null);
   const accumulatedElapsedMsRef = useRef<number>(0);
   const totalDurationMsRef = useRef<number>(totalDurationMs);
-  const lastTriggeredMilestoneRef = useRef<number>(0);
+  // Counts 30-min blocks (or 20s blocks in demo mode): odd = half-hour, even = full hour
+  const lastTriggeredBlockRef = useRef<number>(0);
   const statusRef = useRef<TimerStatus>(status);
   const demoModeRef = useRef<boolean>(demoMode);
   const onMilestoneRef = useRef(onMilestone);
@@ -104,8 +108,8 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
       statusRef.current === 'running' && startedAtMsRef.current !== null
         ? accumulatedElapsedMsRef.current + (Date.now() - startedAtMsRef.current)
         : accumulatedElapsedMsRef.current;
-    const intervalMs = demoMode ? DEMO_INTERVAL_MS : ONE_HOUR_MS;
-    lastTriggeredMilestoneRef.current = Math.floor(currentElapsed / intervalMs);
+    const blockIntervalMs = demoMode ? DEMO_INTERVAL_MS : HALF_HOUR_MS;
+    lastTriggeredBlockRef.current = Math.floor(currentElapsed / blockIntervalMs);
   }, [demoMode]);
 
   const incrementCompletedHours = useCallback(() => {
@@ -129,28 +133,39 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
 
     setElapsedMs(clampedElapsed);
 
-    const intervalMs = demoModeRef.current ? DEMO_INTERVAL_MS : ONE_HOUR_MS;
-    const reachedMilestoneCount = Math.floor(clampedElapsed / intervalMs);
+    const blockIntervalMs = demoModeRef.current ? DEMO_INTERVAL_MS : HALF_HOUR_MS;
+    const reachedBlockCount = Math.floor(clampedElapsed / blockIntervalMs);
     const isFinished = clampedElapsed >= targetDuration;
 
-    let hitHourBoundary = false;
+    let hitMilestoneBoundary = false;
 
-    if (reachedMilestoneCount > lastTriggeredMilestoneRef.current) {
-      const newlyCompleted = reachedMilestoneCount - lastTriggeredMilestoneRef.current;
-      lastTriggeredMilestoneRef.current = reachedMilestoneCount;
-      hitHourBoundary = true;
+    if (reachedBlockCount > lastTriggeredBlockRef.current) {
+      const prevBlockCount = lastTriggeredBlockRef.current;
+      lastTriggeredBlockRef.current = reachedBlockCount;
+      hitMilestoneBoundary = true;
 
-      setSessionCompletedHours((prev) => prev + newlyCompleted);
-      if (!demoModeRef.current) {
-        setTotalCompletedHours((prev) => {
-          const next = prev + newlyCompleted;
-          saveStoredCompletedHours(next);
-          return next;
-        });
+      const prevFullHours = Math.floor(prevBlockCount / 2);
+      const nextFullHours = Math.floor(reachedBlockCount / 2);
+      const newlyCompletedHours = Math.max(0, nextFullHours - prevFullHours);
+
+      if (newlyCompletedHours > 0) {
+        setSessionCompletedHours((prev) => prev + newlyCompletedHours);
+        if (!demoModeRef.current) {
+          setTotalCompletedHours((prev) => {
+            const next = prev + newlyCompletedHours;
+            saveStoredCompletedHours(next);
+            return next;
+          });
+        }
       }
 
+      const isHourMilestone = reachedBlockCount % 2 === 0;
+      const hourNumber = isHourMilestone ? reachedBlockCount / 2 : Math.floor(reachedBlockCount / 2);
+
       onMilestoneRef.current({
-        hourNumber: reachedMilestoneCount,
+        kind: isHourMilestone ? 'hour' : 'half-hour',
+        hourNumber,
+        halfHourCount: reachedBlockCount,
         elapsedMs: clampedElapsed,
         isDemo: demoModeRef.current,
         isSessionComplete: isFinished,
@@ -164,7 +179,7 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
       setStatus('completed');
       onSessionCompleteRef.current({
         elapsedMs: targetDuration,
-        hitHourBoundary,
+        hitMilestoneBoundary,
       });
     }
   }, []);
@@ -202,7 +217,7 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
     if (statusRef.current !== 'running') {
       accumulatedElapsedMsRef.current = 0;
       startedAtMsRef.current = null;
-      lastTriggeredMilestoneRef.current = 0;
+      lastTriggeredBlockRef.current = 0;
       statusRef.current = 'idle';
       setStatus('idle');
       setElapsedMs(0);
@@ -213,7 +228,7 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
   const start = useCallback(() => {
     if (statusRef.current === 'completed') {
       accumulatedElapsedMsRef.current = 0;
-      lastTriggeredMilestoneRef.current = 0;
+      lastTriggeredBlockRef.current = 0;
       setElapsedMs(0);
       setSessionCompletedHours(0);
     }
@@ -248,7 +263,7 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
   const reset = useCallback(() => {
     startedAtMsRef.current = null;
     accumulatedElapsedMsRef.current = 0;
-    lastTriggeredMilestoneRef.current = 0;
+    lastTriggeredBlockRef.current = 0;
     statusRef.current = 'idle';
     setStatus('idle');
     setElapsedMs(0);
@@ -263,12 +278,15 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
 
   const remainingMs = Math.max(0, totalDurationMs - elapsedMs);
   const progress = totalDurationMs > 0 ? Math.min(1, elapsedMs / totalDurationMs) : 0;
-  const milestoneIntervalMs = demoMode ? DEMO_INTERVAL_MS : ONE_HOUR_MS;
-  const elapsedIntoCurrentBlock = elapsedMs % milestoneIntervalMs;
+  const blockIntervalMs = demoMode ? DEMO_INTERVAL_MS : HALF_HOUR_MS;
+  const completedBlocks = Math.floor(elapsedMs / blockIntervalMs);
+  const elapsedIntoCurrentBlock = elapsedMs % blockIntervalMs;
   const nextMilestoneRemainingMs =
     status === 'completed'
       ? 0
-      : Math.min(remainingMs, milestoneIntervalMs - elapsedIntoCurrentBlock);
+      : Math.min(remainingMs, blockIntervalMs - elapsedIntoCurrentBlock);
+  const nextMilestoneKind: 'half-hour' | 'hour' =
+    (completedBlocks + 1) % 2 === 0 ? 'hour' : 'half-hour';
 
   return {
     status,
@@ -279,6 +297,7 @@ export function useStudyTimer(options: StudyTimerOptions): StudyTimerState {
     sessionCompletedHours,
     totalCompletedHours,
     nextMilestoneRemainingMs,
+    nextMilestoneKind,
     setDurationMinutes,
     start,
     pause,

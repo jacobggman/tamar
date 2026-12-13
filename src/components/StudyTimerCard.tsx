@@ -1,5 +1,7 @@
 import {
   Award,
+  Clock3,
+  EyeOff,
   Minus,
   Pause,
   Play,
@@ -21,12 +23,15 @@ export interface StudyTimerCardProps {
   progress: number;
   completedHours: number;
   nextMilestoneRemainingMs: number;
+  nextMilestoneKind: 'half-hour' | 'hour';
   demoMode: boolean;
   onSelectDurationMinutes: (minutes: number) => void;
   onStart: () => void;
   onPause: () => void;
   onResume: () => void;
   onReset: () => void;
+  onHideTimer: () => void;
+  onTestHalfHourPraise: () => void;
   onTestHourlyPraise: () => void;
   onToggleDemoMode: () => void;
 }
@@ -52,12 +57,15 @@ export function StudyTimerCard({
   progress,
   completedHours,
   nextMilestoneRemainingMs,
+  nextMilestoneKind,
   demoMode,
   onSelectDurationMinutes,
   onStart,
   onPause,
   onResume,
   onReset,
+  onHideTimer,
+  onTestHalfHourPraise,
   onTestHourlyPraise,
   onToggleDemoMode,
 }: StudyTimerCardProps) {
@@ -93,19 +101,32 @@ export function StudyTimerCard({
 
   return (
     <section className="timer-card" aria-label="טיימר לימודים">
-      {/* Top stats row */}
+      {/* Top stats row + Hide Timer button */}
       <div className="timer-meta-row">
         <div className="completed-hours-badge" title="שעות למידה מלאות שהושלמו">
           <Award size={16} aria-hidden="true" />
           <span>שעות שהושלמו: {completedHours}</span>
         </div>
 
-        <div className="elapsed-pill">
-          <Timer size={15} aria-hidden="true" />
-          <span>נלמדו</span>
-          <strong dir="ltr" className="tabular-clock">
-            {formatElapsedClock(elapsedMs)}
-          </strong>
+        <div className="timer-meta-end">
+          <div className="elapsed-pill">
+            <Timer size={15} aria-hidden="true" />
+            <span>נלמדו</span>
+            <strong dir="ltr" className="tabular-clock">
+              {formatElapsedClock(elapsedMs)}
+            </strong>
+          </div>
+
+          <button
+            type="button"
+            className="hide-timer-inline-btn"
+            onClick={onHideTimer}
+            aria-label="הסתר טיימר"
+            title="הסתר את הטיימר ולמד בשקט מול מלוות הלמידה"
+          >
+            <EyeOff size={15} aria-hidden="true" />
+            <span>הסתר טיימר</span>
+          </button>
         </div>
       </div>
 
@@ -167,7 +188,7 @@ export function StudyTimerCard({
               'כל הכבוד על ההתמדה!'
             ) : (
               <>
-                עידוד הבא בעוד{' '}
+                {nextMilestoneKind === 'half-hour' ? 'עידוד 30 דק׳ בעוד ' : 'עידוד שעה בעוד '}
                 <strong dir="ltr" className="tabular-clock">
                   {formatClock(nextMilestoneRemainingMs)}
                 </strong>
@@ -346,19 +367,22 @@ export function StudyTimerCard({
         )}
       </div>
 
-      {/* Test praise & Demo mode controls */}
+      {/* Test 30m & 60m praise + Demo mode controls */}
       <div className="demo-tools-row">
-        <button type="button" className="btn-test-praise" onClick={onTestHourlyPraise}>
-          <Sparkles size={16} aria-hidden="true" />
-          <span>בדיקת עידוד שעה</span>
-        </button>
+        <div className="test-praise-group">
+          <button type="button" className="btn-test-praise" onClick={onTestHalfHourPraise}>
+            <Clock3 size={15} aria-hidden="true" />
+            <span>בדיקת 30 דק׳</span>
+          </button>
+
+          <button type="button" className="btn-test-praise" onClick={onTestHourlyPraise}>
+            <Sparkles size={15} aria-hidden="true" />
+            <span>בדיקת שעה</span>
+          </button>
+        </div>
 
         <label className="demo-toggle">
-          <input
-            type="checkbox"
-            checked={demoMode}
-            onChange={onToggleDemoMode}
-          />
+          <input type="checkbox" checked={demoMode} onChange={onToggleDemoMode} />
           <span className="demo-switch" aria-hidden="true" />
           <span className="demo-toggle-text">מצב הדגמה (20 שניות)</span>
         </label>

@@ -10,6 +10,9 @@ import {
 import {
   ArrowUpRight,
   Award,
+  Clock3,
+  Eye,
+  EyeOff,
   Mic,
   MicOff,
   Pause,
@@ -22,6 +25,7 @@ import type {
   CompanionAvatarHandle,
   PlayCelebrationVideoOptions,
   PlayCelebrationVideoResult,
+  VideoCelebrationKind,
 } from './CompanionAvatar';
 import type { AvatarPreset, CompanionMood, TimerStatus } from '../types/companion';
 import { formatClock } from '../utils/formatTime';
@@ -35,6 +39,7 @@ export interface FloatingCompanionPipProps {
   remainingMs: number;
   progress: number;
   completedHours: number;
+  isTimerHidden: boolean;
   soundMuted: boolean;
   isMicActive: boolean;
   isUserSpeaking: boolean;
@@ -43,6 +48,8 @@ export interface FloatingCompanionPipProps {
   speechBubbleText: string | null;
   onReturnToTab: () => void;
   onPrimaryTimerAction: () => void;
+  onToggleTimerHidden: () => void;
+  onTestHalfHourPraise: () => void;
   onTestHourlyPraise: () => void;
   onToggleMic: () => void;
   onToggleSound: () => void;
@@ -66,9 +73,8 @@ function getPipMoodLabel(mood: CompanionMood, isUserSpeaking: boolean): string {
 
 /**
  * Google Meet-style full-bleed face-first Document Picture-in-Picture companion window.
- * Live video/portrait ALWAYS fills 100% (`inset: 0`) so her eyes & warm smile remain clearly
- * framed at every window size — tall (340x460), compact (280x240), or ultra-tiny (220x180 / 300x185) —
- * while minimal translucent overlays progressively simplify via responsive viewport queries.
+ * Supports dual 30-min & 60-min real speaking videos + complete Hide/Show Timer mode
+ * (zero timer numbers/progress/hours when hidden; pure unobstructed face when unhovered!).
  */
 export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCompanionPipProps>(
   function FloatingCompanionPip(
@@ -81,6 +87,7 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
       remainingMs,
       progress,
       completedHours,
+      isTimerHidden,
       soundMuted,
       isMicActive,
       isUserSpeaking,
@@ -89,18 +96,21 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
       speechBubbleText,
       onReturnToTab,
       onPrimaryTimerAction,
+      onToggleTimerHidden,
+      onTestHalfHourPraise,
       onTestHourlyPraise,
       onToggleMic,
       onToggleSound,
     },
     ref,
   ) {
-    const [isCelebrationVideoActive, setIsCelebrationVideoActive] = useState(false);
+    const [activeVideoKind, setActiveVideoKind] = useState<VideoCelebrationKind | null>(null);
     const [needsTapToUnmute, setNeedsTapToUnmute] = useState(false);
 
     const idleVideoRef = useRef<HTMLVideoElement | null>(null);
+    const halfHourVideoRef = useRef<HTMLVideoElement | null>(null);
     const celebratingVideoRef = useRef<HTMLVideoElement | null>(null);
-    const celebrationActiveRef = useRef(false);
+    const activeVideoKindRef = useRef<VideoCelebrationKind | null>(null);
     const guardTimerRef = useRef(0);
     const pulseTimerRef = useRef(0);
     const callbacksRef = useRef<{
@@ -110,7 +120,20 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
 
     const isVideoMode =
       activeAvatar.type === 'video' &&
-      Boolean(activeAvatar.idleVideo || activeAvatar.celebratingVideo);
+      Boolean(activeAvatar.idleVideo || activeAvatar.halfHourVideo || activeAvatar.celebratingVideo);
+
+    const getMilestoneVideoEl = useCallback(
+      (kind: VideoCelebrationKind | null): HTMLVideoElement | null => {
+        if (kind === 'half-hour') {
+          return halfHourVideoRef.current ?? celebratingVideoRef.current;
+        }
+        if (kind === 'hour') {
+          return celebratingVideoRef.current ?? halfHourVideoRef.current;
+        }
+        return null;
+      },
+      [],
+    );
 
     const clearTimers = useCallback(() => {
       if (guardTimerRef.current) {
@@ -126,18 +149,19 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
     const finishCelebration = useCallback(
       (notifyEnded: boolean) => {
         clearTimers();
-        const wasActive = celebrationActiveRef.current;
-        celebrationActiveRef.current = false;
-        setIsCelebrationVideoActive(false);
+        const wasActive = activeVideoKindRef.current !== null;
+        activeVideoKindRef.current = null;
+        setActiveVideoKind(null);
         setNeedsTapToUnmute(false);
 
-        const celebVid = celebratingVideoRef.current;
-        if (celebVid) {
-          try {
-            celebVid.pause();
-            celebVid.currentTime = 0;
-          } catch {
-            // Ignore
+        for (const vid of [halfHourVideoRef.current, celebratingVideoRef.current]) {
+          if (vid) {
+            try {
+              vid.pause();
+              vid.currentTime = 0;
+            } catch {
+              // Ignore
+            }
           }
         }
 
@@ -156,6 +180,37 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
       [clearTimers],
     );
 
+    const primeSingleVideo = useCallback(
+      (vid: HTMLVideoElement | null, kind: VideoCelebrationKind) => {
+        if (!vid || activeVideoKindRef.current === kind) {
+          return;
+        }
+        const prevMuted = vid.muted;
+        vid.muted = true;
+        const playPromise = vid.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              if (activeVideoKindRef.current !== kind) {
+                vid.pause();
+                try {
+                  vid.currentTime = 0;
+                } catch {
+                  // Ignore
+                }
+                vid.muted = prevMuted;
+              }
+            })
+            .catch(() => {
+              if (activeVideoKindRef.current !== kind) {
+                vid.muted = prevMuted;
+              }
+            });
+        }
+      },
+      [],
+    );
+
     const primeCelebrationVideo = useCallback(() => {
       const idleVid = idleVideoRef.current;
       if (idleVid && idleVid.paused) {
@@ -163,44 +218,34 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
         void idleVid.play().catch(() => undefined);
       }
 
-      const celebVid = celebratingVideoRef.current;
-      if (!celebVid || celebrationActiveRef.current) {
-        return;
-      }
-
-      const prevMuted = celebVid.muted;
-      celebVid.muted = true;
-      const playPromise = celebVid.play();
-      if (playPromise && typeof playPromise.then === 'function') {
-        playPromise
-          .then(() => {
-            if (!celebrationActiveRef.current) {
-              celebVid.pause();
-              try {
-                celebVid.currentTime = 0;
-              } catch {
-                // Ignore
-              }
-              celebVid.muted = prevMuted;
-            }
-          })
-          .catch(() => {
-            if (!celebrationActiveRef.current) {
-              celebVid.muted = prevMuted;
-            }
-          });
-      }
-    }, []);
+      primeSingleVideo(halfHourVideoRef.current, 'half-hour');
+      primeSingleVideo(celebratingVideoRef.current, 'hour');
+    }, [primeSingleVideo]);
 
     const playCelebrationVideo = useCallback(
       async (options: PlayCelebrationVideoOptions): Promise<PlayCelebrationVideoResult> => {
-        const celebVid = celebratingVideoRef.current;
-        if (!isVideoMode || !celebVid || !activeAvatar.celebratingVideo) {
+        const requestedKind: VideoCelebrationKind = options.kind ?? 'hour';
+        const targetVid = getMilestoneVideoEl(requestedKind);
+        const resolvedKind: VideoCelebrationKind =
+          targetVid === halfHourVideoRef.current ? 'half-hour' : 'hour';
+
+        if (!isVideoMode || !targetVid) {
           return { started: false, mutedFallback: false };
         }
 
+        const otherVid =
+          resolvedKind === 'half-hour' ? celebratingVideoRef.current : halfHourVideoRef.current;
+        if (otherVid && !otherVid.paused) {
+          try {
+            otherVid.pause();
+            otherVid.currentTime = 0;
+          } catch {
+            // Ignore
+          }
+        }
+
         clearTimers();
-        celebrationActiveRef.current = true;
+        activeVideoKindRef.current = resolvedKind;
         callbacksRef.current = {
           onSpeakingLevel: options.onSpeakingLevel,
           onEnded: options.onEnded,
@@ -208,18 +253,18 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
         setNeedsTapToUnmute(false);
 
         try {
-          celebVid.currentTime = 0;
+          targetVid.currentTime = 0;
         } catch {
           // Ignore
         }
 
-        celebVid.muted = options.muted;
-        celebVid.volume = 1;
+        targetVid.muted = options.muted;
+        targetVid.volume = 1;
 
         const startPulse = () => {
           const startedAt = Date.now();
           pulseTimerRef.current = window.setInterval(() => {
-            if (!celebrationActiveRef.current) {
+            if (activeVideoKindRef.current === null) {
               return;
             }
             const t = Date.now() - startedAt;
@@ -234,8 +279,8 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
 
         const armGuard = () => {
           const durationMs =
-            Number.isFinite(celebVid.duration) && celebVid.duration > 0.5
-              ? Math.round(celebVid.duration * 1000) + 2000
+            Number.isFinite(targetVid.duration) && targetVid.duration > 0.5
+              ? Math.round(targetVid.duration * 1000) + 2000
               : 7_500;
           guardTimerRef.current = window.setTimeout(() => {
             finishCelebration(true);
@@ -243,8 +288,8 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
         };
 
         try {
-          await celebVid.play();
-          setIsCelebrationVideoActive(true);
+          await targetVid.play();
+          setActiveVideoKind(resolvedKind);
           options.onSpeakingStart?.();
           startPulse();
           armGuard();
@@ -252,9 +297,9 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
         } catch {
           if (!options.muted) {
             try {
-              celebVid.muted = true;
-              await celebVid.play();
-              setIsCelebrationVideoActive(true);
+              targetVid.muted = true;
+              await targetVid.play();
+              setActiveVideoKind(resolvedKind);
               setNeedsTapToUnmute(true);
               options.onSpeakingStart?.();
               startPulse();
@@ -264,13 +309,13 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
               // Fall through to voice fallback
             }
           }
-          celebrationActiveRef.current = false;
+          activeVideoKindRef.current = null;
           callbacksRef.current = {};
-          setIsCelebrationVideoActive(false);
+          setActiveVideoKind(null);
           return { started: false, mutedFallback: false };
         }
       },
-      [isVideoMode, activeAvatar.celebratingVideo, clearTimers, finishCelebration],
+      [isVideoMode, getMilestoneVideoEl, clearTimers, finishCelebration],
     );
 
     const stopCelebrationVideo = useCallback(() => {
@@ -280,10 +325,10 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
     const getMediaElements = useCallback(
       () => ({
         idleVideo: idleVideoRef.current,
-        celebratingVideo: celebratingVideoRef.current,
-        isCelebrationVideoActive: celebrationActiveRef.current,
+        celebratingVideo: getMilestoneVideoEl(activeVideoKindRef.current ?? 'hour'),
+        isCelebrationVideoActive: activeVideoKindRef.current !== null,
       }),
-      [],
+      [getMilestoneVideoEl],
     );
 
     useImperativeHandle(
@@ -297,18 +342,16 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
       [primeCelebrationVideo, playCelebrationVideo, stopCelebrationVideo, getMediaElements],
     );
 
-    // Sync mute toggle live while celebrating video is playing inside PiP
     useEffect(() => {
-      const celebVid = celebratingVideoRef.current;
-      if (celebVid && celebrationActiveRef.current) {
-        celebVid.muted = soundMuted;
+      const activeVid = getMilestoneVideoEl(activeVideoKindRef.current);
+      if (activeVid && activeVideoKindRef.current !== null) {
+        activeVid.muted = soundMuted;
         if (soundMuted) {
           setNeedsTapToUnmute(false);
         }
       }
-    }, [soundMuted]);
+    }, [soundMuted, getMilestoneVideoEl]);
 
-    // Ensure idle loop starts immediately inside PiP portal
     useEffect(() => {
       if (!isVideoMode) {
         return;
@@ -328,11 +371,11 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
     }, [clearTimers]);
 
     const handleTapToUnmute = () => {
-      const celebVid = celebratingVideoRef.current;
-      if (celebVid) {
-        celebVid.muted = false;
-        celebVid.volume = 1;
-        void celebVid.play().catch(() => undefined);
+      const activeVid = getMilestoneVideoEl(activeVideoKindRef.current);
+      if (activeVid) {
+        activeVid.muted = false;
+        activeVid.volume = 1;
+        void activeVid.play().catch(() => undefined);
       }
       setNeedsTapToUnmute(false);
     };
@@ -356,7 +399,9 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
 
     return (
       <div
-        className={`pip-shell mood-${mood} ${isUserSpeaking ? 'user-speaking' : ''}`}
+        className={`pip-shell mood-${mood} ${isUserSpeaking ? 'user-speaking' : ''} ${
+          isTimerHidden ? 'is-timer-hidden' : ''
+        }`}
         style={stageStyle}
       >
         {/* 1. True Full-Bleed Live Companion Stage (100% × 100%, NEVER squished by HUD chrome) */}
@@ -388,22 +433,52 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
                   preload="auto"
                 />
               )}
+              {activeAvatar.halfHourVideo && (
+                <video
+                  ref={halfHourVideoRef}
+                  className={`pip-media pip-video-half-hour ${
+                    activeVideoKind === 'half-hour' ? 'is-active' : ''
+                  }`}
+                  src={activeAvatar.halfHourVideo}
+                  poster={activeAvatar.poster || undefined}
+                  playsInline
+                  preload="auto"
+                  onEnded={() => {
+                    if (activeVideoKindRef.current === 'half-hour') {
+                      finishCelebration(true);
+                    }
+                  }}
+                  onError={() => {
+                    if (activeVideoKindRef.current === 'half-hour') {
+                      finishCelebration(true);
+                    }
+                  }}
+                />
+              )}
               {activeAvatar.celebratingVideo && (
                 <video
                   ref={celebratingVideoRef}
                   className={`pip-media pip-video-celebrating ${
-                    isCelebrationVideoActive ? 'is-active' : ''
+                    activeVideoKind === 'hour' ? 'is-active' : ''
                   }`}
                   src={activeAvatar.celebratingVideo}
                   poster={activeAvatar.poster || undefined}
                   playsInline
                   preload="auto"
-                  onEnded={() => finishCelebration(true)}
-                  onError={() => finishCelebration(true)}
+                  onEnded={() => {
+                    if (activeVideoKindRef.current === 'hour') {
+                      finishCelebration(true);
+                    }
+                  }}
+                  onError={() => {
+                    if (activeVideoKindRef.current === 'hour') {
+                      finishCelebration(true);
+                    }
+                  }}
                 />
               )}
 
-              {needsTapToUnmute && isCelebrationVideoActive && (
+              {needsTapToUnmute && activeVideoKind !== null && (
                 <button type="button" className="video-unmute-pill" onClick={handleTapToUnmute}>
                   <VolumeX size={14} aria-hidden="true" />
                   <span>לחץ להפעלת קול</span>
@@ -428,7 +503,7 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
             })
           )}
 
-          {/* Subtle top & bottom edge scrims so overlays stay crisp while center face stays bright */}
+          {/* Subtle edge vignettes only at very top & bottom — center face stays bright */}
           <div className="pip-scrim-top" aria-hidden="true" />
           <div className="pip-scrim-bottom" aria-hidden="true" />
 
@@ -436,7 +511,7 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
           <div className="pip-stage-glow" aria-hidden="true" />
         </div>
 
-        {/* 2. Floating Top Bar Overlay (auto-hides until hover on ultra-tiny windows) */}
+        {/* 2. Floating Top Bar Overlay (hidden until hover when isTimerHidden or Medium PiP) */}
         <header className="pip-header">
           <div className="pip-identity">
             <span className={`pip-mood-dot mood-${mood}`} aria-hidden="true" />
@@ -451,16 +526,33 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
             )}
           </div>
 
-          <button
-            type="button"
-            className="pip-return-btn"
-            onClick={onReturnToTab}
-            aria-label="חזרה ללשונית"
-            title="חזרה ללשונית הראשית"
-          >
-            <span className="pip-return-label">חזרה</span>
-            <ArrowUpRight size={14} aria-hidden="true" />
-          </button>
+          <div className="pip-header-actions">
+            <button
+              type="button"
+              className={`pip-header-icon-btn ${isTimerHidden ? 'is-timer-off' : ''}`}
+              onClick={onToggleTimerHidden}
+              aria-pressed={isTimerHidden}
+              aria-label={isTimerHidden ? 'הצג טיימר' : 'הסתר טיימר'}
+              title={isTimerHidden ? 'הצג טיימר' : 'הסתר טיימר'}
+            >
+              {isTimerHidden ? (
+                <Eye size={13} aria-hidden="true" />
+              ) : (
+                <EyeOff size={13} aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="pip-return-btn"
+              onClick={onReturnToTab}
+              aria-label="חזרה ללשונית"
+              title="חזרה ללשונית הראשית"
+            >
+              <span className="pip-return-label">חזרה</span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         {/* 3. Celebration / Active Hebrew Speech Subtitle Pill (above bottom bar, never over eyes) */}
@@ -476,44 +568,59 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
 
         {/* 4. Adaptive Translucent Bottom Overlay (Normal deck -> Hover-reveal -> Side-by-Side Strip) */}
         <footer className="pip-deck">
-          <div className="pip-clock-row">
-            <div className="pip-clock-group">
-              <div
-                className="pip-clock tabular-clock"
-                dir="ltr"
-                aria-label={`זמן נותר ${formatClock(remainingMs)}`}
-              >
-                {formatClock(remainingMs)}
+          {!isTimerHidden && (
+            <>
+              <div className="pip-clock-row">
+                <div className="pip-clock-group">
+                  <div
+                    className="pip-clock tabular-clock"
+                    dir="ltr"
+                    aria-label={`זמן נותר ${formatClock(remainingMs)}`}
+                  >
+                    {formatClock(remainingMs)}
+                  </div>
+                  {mood === 'celebrating' && (
+                    <span className="pip-strip-cheer" aria-hidden="true">
+                      כל הכבוד! 🎉
+                    </span>
+                  )}
+                </div>
+
+                <div className="pip-hours-pill">
+                  <Award size={12} aria-hidden="true" />
+                  <span>שעות: {completedHours}</span>
+                </div>
+
+                <div className="pip-strip-top-actions">
+                  <button
+                    type="button"
+                    className="pip-strip-return-btn"
+                    onClick={onToggleTimerHidden}
+                    aria-label="הסתר טיימר"
+                    title="הסתר טיימר"
+                  >
+                    <EyeOff size={12} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="pip-strip-return-btn"
+                    onClick={onReturnToTab}
+                    aria-label="חזרה ללשונית"
+                    title="חזרה ללשונית הראשית"
+                  >
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-              {mood === 'celebrating' && (
-                <span className="pip-strip-cheer" aria-hidden="true">
-                  כל הכבוד! 🎉
-                </span>
-              )}
-            </div>
 
-            <div className="pip-hours-pill">
-              <Award size={12} aria-hidden="true" />
-              <span>שעות: {completedHours}</span>
-            </div>
-
-            <button
-              type="button"
-              className="pip-strip-return-btn"
-              onClick={onReturnToTab}
-              aria-label="חזרה ללשונית"
-              title="חזרה ללשונית הראשית"
-            >
-              <ArrowUpRight size={13} aria-hidden="true" />
-            </button>
-          </div>
-
-          <div className="pip-progress-track" aria-hidden="true">
-            <div
-              className="pip-progress-fill"
-              style={{ width: `${Math.max(0, Math.min(100, progress * 100)).toFixed(2)}%` }}
-            />
-          </div>
+              <div className="pip-progress-track" aria-hidden="true">
+                <div
+                  className="pip-progress-fill"
+                  style={{ width: `${Math.max(0, Math.min(100, progress * 100)).toFixed(2)}%` }}
+                />
+              </div>
+            </>
+          )}
 
           <div className="pip-controls-row">
             <button
@@ -544,15 +651,38 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
               )}
             </button>
 
+            {isTimerHidden && (
+              <button
+                type="button"
+                className="pip-btn-icon pip-show-timer-ctrl"
+                onClick={onToggleTimerHidden}
+                aria-label="הצג טיימר"
+                title="הצג טיימר"
+              >
+                <Eye size={14} aria-hidden="true" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="pip-btn-chip pip-secondary-ctrl pip-half-ctrl is-praise"
+              onClick={onTestHalfHourPraise}
+              aria-label="בדיקת 30 דק׳"
+              title="בדיקת עידוד 30 דק׳"
+            >
+              <Clock3 size={14} aria-hidden="true" />
+              <span className="pip-btn-label">30ד׳</span>
+            </button>
+
             <button
               type="button"
               className="pip-btn-chip pip-secondary-ctrl is-praise"
               onClick={onTestHourlyPraise}
-              aria-label="בדיקת עידוד"
+              aria-label="בדיקת שעה"
               title="בדיקת עידוד שעה"
             >
               <Sparkles size={14} aria-hidden="true" />
-              <span className="pip-btn-label">עידוד</span>
+              <span className="pip-btn-label">שעה</span>
             </button>
 
             <button
@@ -585,6 +715,18 @@ export const FloatingCompanionPip = forwardRef<CompanionAvatarHandle, FloatingCo
                 <Volume2 size={14} aria-hidden="true" />
               )}
             </button>
+
+            {isTimerHidden && (
+              <button
+                type="button"
+                className="pip-btn-icon pip-strip-only-return"
+                onClick={onReturnToTab}
+                aria-label="חזרה ללשונית"
+                title="חזרה ללשונית הראשית"
+              >
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </footer>
       </div>

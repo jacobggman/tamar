@@ -15,6 +15,7 @@ export const EMPTY_MANIFEST: AssetManifest = {
   listening: null,
   celebrating: null,
   hourCompleteAudio: null,
+  halfHourCompleteAudio: null,
   avatars: [DEFAULT_AVATAR_PRESET],
 };
 
@@ -72,6 +73,7 @@ interface RawAvatarPreset {
   listening?: unknown;
   celebrating?: unknown;
   idleVideo?: unknown;
+  halfHourVideo?: unknown;
   celebratingVideo?: unknown;
   poster?: unknown;
   aspectRatio?: unknown;
@@ -84,6 +86,7 @@ interface RawAssetManifest {
   listening?: unknown;
   celebrating?: unknown;
   hourCompleteAudio?: unknown;
+  halfHourCompleteAudio?: unknown;
   avatars?: unknown;
 }
 
@@ -104,12 +107,15 @@ function normalizeAvatarPreset(raw: RawAvatarPreset, index: number): AvatarPrese
     typeof raw.subtitle === 'string' && raw.subtitle.trim() ? raw.subtitle.trim() : undefined;
 
   const idleVideo = resolveAssetUrl(typeof raw.idleVideo === 'string' ? raw.idleVideo : null);
+  const halfHourVideo = resolveAssetUrl(
+    typeof raw.halfHourVideo === 'string' ? raw.halfHourVideo : null,
+  );
   const celebratingVideo = resolveAssetUrl(
     typeof raw.celebratingVideo === 'string' ? raw.celebratingVideo : null,
   );
   const poster = resolveAssetUrl(typeof raw.poster === 'string' ? raw.poster : null);
 
-  const isVideo = raw.type === 'video' || Boolean(idleVideo || celebratingVideo);
+  const isVideo = raw.type === 'video' || Boolean(idleVideo || halfHourVideo || celebratingVideo);
 
   const idle = resolveAssetUrl(typeof raw.idle === 'string' ? raw.idle : null) ?? poster;
   const listening = resolveAssetUrl(typeof raw.listening === 'string' ? raw.listening : null) ?? poster;
@@ -119,7 +125,7 @@ function normalizeAvatarPreset(raw: RawAvatarPreset, index: number): AvatarPrese
   const hasBuiltInAudio =
     typeof raw.hasBuiltInAudio === 'boolean'
       ? raw.hasBuiltInAudio
-      : isVideo && Boolean(celebratingVideo);
+      : isVideo && Boolean(celebratingVideo || halfHourVideo);
 
   const objectPosition =
     typeof raw.objectPosition === 'string' && raw.objectPosition.trim()
@@ -135,6 +141,7 @@ function normalizeAvatarPreset(raw: RawAvatarPreset, index: number): AvatarPrese
     listening,
     celebrating,
     idleVideo,
+    halfHourVideo,
     celebratingVideo,
     poster: poster ?? idle,
     aspectRatio: sanitizeAspectRatio(raw.aspectRatio),
@@ -165,6 +172,9 @@ export async function loadAssetManifest(): Promise<AssetManifest> {
     const hourCompleteAudio = resolveAssetUrl(
       typeof data.hourCompleteAudio === 'string' ? data.hourCompleteAudio : null,
     );
+    const halfHourCompleteAudio = resolveAssetUrl(
+      typeof data.halfHourCompleteAudio === 'string' ? data.halfHourCompleteAudio : null,
+    );
 
     const parsedAvatars: AvatarPreset[] = Array.isArray(data.avatars)
       ? data.avatars
@@ -193,6 +203,7 @@ export async function loadAssetManifest(): Promise<AssetManifest> {
       listening: topListening ?? avatars[0]?.listening ?? null,
       celebrating: topCelebrating ?? avatars[0]?.celebrating ?? null,
       hourCompleteAudio,
+      halfHourCompleteAudio,
       avatars,
     };
   } catch {

@@ -3,6 +3,7 @@
   "listening": "assets/avatar-listening.jpg",
   "celebrating": "assets/avatar-celebrating.jpg",
   "hourCompleteAudio": "assets/hour-complete.mp3",
+  "halfHourCompleteAudio": "assets/half-hour-complete.mp3",
   "avatars": [
     {
       "id": "live-video",
@@ -14,6 +15,7 @@
       "celebrating": "assets/video-poster.jpg",
       "poster": "assets/video-poster.jpg",
       "idleVideo": "assets/video-idle.mp4",
+      "halfHourVideo": "assets/video-half-hour.mp4",
       "celebratingVideo": "assets/video-celebrating.mp4",
       "aspectRatio": "16/9",
       "hasBuiltInAudio": true
