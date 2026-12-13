@@ -10,6 +10,7 @@
 - **טיימר לימודים מדויק (`Date.now`)**: בחירה מהירה (30 דק׳, שעה, שעה וחצי, שעתיים, 3 שעות) או זמן מותאם אישית, טבעת התקדמות ומד שעות שהושלמו.
 - **עידוד קולי בעברית בכל שעה עגולה**: *"כל הכבוד! עברנו שעה, בואו נמשיך!"* — מנגנת הקלטה טבעית בקול נשי בעברית (`assets/hour-complete.mp3`) יחד עם צליל חגיגי נעים, עם גיבוי אוטומטי ל־`speechSynthesis` בעברית ובועת דיבור מונפשת.
 - **מצב הדגמה ובדיקה מיידית**: כפתור **"בדיקת עידוד שעה"** ומתג **"מצב הדגמה (20 שניות)"** להתנסות מיידית בלי לחכות שעה.
+- **חלון צף מעל הכל (כמו Google Meet — Document Picture-in-Picture)**: כפתור **`חלון צף`** ישירות על הווידאו (ומתג **"חלון צף אוטומטי במעבר טאב"**) משאיר את נועה, הטיימר והכפתורים מעל כל לשונית או כשהדפדפן ממוזער ב־Chrome/Edge, עם גיבוי אוטומטי של Canvas Video PiP (Safari Desktop/Firefox) ו־Native Video PiP באייפון.
 - **מצב מסך מלא לווידאו (דסקטופ + אייפון)**: כפתור **`מסך מלא`** ישירות על גבי מסגרת הווידאו מרחיב את נועה למסך מלא מקצה לקצה (`100vw × 100dvh`) עם פס בקרה צף ומינימלי (`Escape` או `יציאה` לחזרה חלקה ללא עצירת הווידאו).
 - **שמירת מסך דלוק לאייפון ולמחשב**: Screen Wake Lock API עם חידוש אוטומטי בחזרה לטאב, בתוספת גיבוי וידאו שקט מוטמע (`playsInline muted loop`) לתאימות מקסימלית ב־iOS Safari.
 - **בחירת מלוות למידה (וידאו חי + אווטארים פוטוריאליסטיים)**: ברירת מחדל של **נועה (חי)** בווידאו אמיתי רציף עם דיבור טבעי מובנה בסיום כל שעה, לצד שני אווטארים פוטוריאליסטיים (**תמר** / **נועה**) — עם מעבר מיידי שנשמר אוטומטית וטבעות קול בזמן אמת (מיקרופון מקומי בדפדפן בלבד).
@@ -33,6 +34,10 @@
    - Typed `CompanionAgentAdapter` (`src/services/agentBridge.ts`) ready for future real-time conversational AI tutors.
 6. **Video-First Fullscreen Mode (`useFullscreenMode`)**:
    - One-tap **`מסך מלא`** button directly on the video/companion corner expands the live video edge-to-edge (`100vw × 100dvh`, `object-cover`) with an ultra-minimal floating exit pill and slim translucent bottom timer bar (`HH:MM:SS`, Start/Pause, Test Praise, Mic, Mute): uses the native Fullscreen API on Desktop/Android (`fullscreenchange` + `Escape`) and full-viewport immersive mode on iPhone Safari with zero `<video>` unmount or playback reset.
+7. **Google Meet-Style Always-On-Top Floating Window (`usePictureInPicture`, `FloatingCompanionPip`)**:
+   - **Tier 1 (Document PiP — Desktop Chrome/Edge 116+)**: Opens an interactive always-on-top floating window (`createPortal`) with live `video-idle.mp4` -> `video-celebrating.mp4` crossfade, live countdown `HH:MM:SS`, progress bar, and working Start/Pause, Test Praise, Mic, Mute, and Return-to-Tab buttons — plus a calm placeholder in the main tab ensuring zero double audio.
+   - **Auto-PiP on Tab Switch**: Registers `navigator.mediaSession.setActionHandler('enterpictureinpicture', ...)` (controlled by the persisted **"חלון צף אוטומטי במעבר טאב"** toggle) plus `play`/`pause` MediaSession timer actions.
+   - **Tier 2 & Tier 3 Fallbacks**: Offscreen `640×400` `setInterval`-driven Canvas+HUD `captureStream` Video PiP for Safari Desktop/Firefox (keeps updating while minimized!), and native `webkitSetPresentationMode('picture-in-picture')` on the real video for iPhone Safari.
 
 ---
 

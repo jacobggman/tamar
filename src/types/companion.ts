@@ -4,6 +4,10 @@ export type TimerStatus = 'idle' | 'running' | 'paused' | 'completed';
 
 export type WakeLockMode = 'off' | 'standby' | 'wake-lock' | 'ios-video' | 'hybrid';
 
+export type PipMode = 'closed' | 'document' | 'canvas-video' | 'native-video';
+
+export type PipSupportLevel = 'document' | 'canvas-video' | 'native-video' | 'unsupported';
+
 export interface AvatarPreset {
   id: string;
   type: 'photo' | 'video';

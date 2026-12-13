@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Mic,
   MicOff,
   Minimize2,
   MoonStar,
   Pause,
+  PictureInPicture2,
   Play,
   Sparkles,
   SunMedium,
@@ -16,12 +18,13 @@ import {
   CompanionAvatar,
   type CompanionAvatarHandle,
 } from './components/CompanionAvatar';
+import { FloatingCompanionPip } from './components/FloatingCompanionPip';
 import { StudyTimerCard } from './components/StudyTimerCard';
 import { useFullscreenMode } from './hooks/useFullscreenMode';
+import { usePictureInPicture } from './hooks/usePictureInPicture';
 import { useStudyTimer } from './hooks/useStudyTimer';
 import { useVoiceListener } from './hooks/useVoiceListener';
 import { useWakeLock } from './hooks/useWakeLock';
-import { formatClock } from './utils/formatTime';
 import { LocalStubCompanionAgent } from './services/agentBridge';
 import {
   DEFAULT_AVATAR_PRESET,
@@ -37,10 +40,12 @@ import type {
   CompanionMood,
   MilestoneEvent,
 } from './types/companion';
+import { formatClock } from './utils/formatTime';
 
 const CELEBRATION_DURATION_MS = 6800;
 // Bumped to v2 so returning users default to the new live video companion (first entry in manifest.avatars)
 const STORAGE_KEY_SELECTED_AVATAR = 'tamar_selected_avatar_v2';
+const STORAGE_KEY_AUTO_PIP = 'tamar_auto_pip_v1';
 
 function cleanCompanionName(rawName: string | undefined): string {
   const cleaned = (rawName || 'תמר').replace(/\s*\(חי\)\s*/g, '').trim();
@@ -69,6 +74,29 @@ function saveStoredAvatarId(id: string): void {
   }
 }
 
+function readStoredAutoPip(): boolean {
+  if (typeof window === 'undefined') {
+    return true;
+  }
+  try {
+    const val = window.localStorage.getItem(STORAGE_KEY_AUTO_PIP);
+    return val === null ? true : val === 'true';
+  } catch {
+    return true;
+  }
+}
+
+function saveStoredAutoPip(enabled: boolean): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(STORAGE_KEY_AUTO_PIP, String(enabled));
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 export function App() {
   const [manifest, setManifest] = useState<AssetManifest>(EMPTY_MANIFEST);
   const [manifestLoaded, setManifestLoaded] = useState(false);
@@ -76,6 +104,7 @@ export function App() {
     readStoredAvatarId(),
   );
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(true);
+  const [autoPipEnabled, setAutoPipEnabled] = useState<boolean>(() => readStoredAutoPip());
   const [soundMuted, setSoundMuted] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
 
@@ -87,6 +116,8 @@ export function App() {
   const [feedEntries, setFeedEntries] = useState<AgentFeedback[]>([]);
 
   const avatarHandleRef = useRef<CompanionAvatarHandle | null>(null);
+  const pipAvatarHandleRef = useRef<CompanionAvatarHandle | null>(null);
+  const isDocumentPipOpenRef = useRef(false);
   const agentRef = useRef<LocalStubCompanionAgent | null>(null);
   const celebrationTimeoutRef = useRef<number>(0);
   const bubbleTimeoutRef = useRef<number>(0);
@@ -95,6 +126,13 @@ export function App() {
   useEffect(() => {
     soundMutedRef.current = soundMuted;
   }, [soundMuted]);
+
+  const getActiveVideoHandle = useCallback((): CompanionAvatarHandle | null => {
+    if (isDocumentPipOpenRef.current && pipAvatarHandleRef.current) {
+      return pipAvatarHandleRef.current;
+    }
+    return avatarHandleRef.current;
+  }, []);
 
   // Load dynamic assets manifest (live video companion + photorealistic portraits + Hebrew MP3)
   useEffect(() => {
@@ -199,13 +237,21 @@ export function App() {
         isSessionComplete: event.isSessionComplete,
       });
 
-      if (shouldUseBuiltInVideoAudio && avatarHandleRef.current) {
-        // Stop any external voice synth so there is NEVER double audio over the real video!
+      const activeHandle = getActiveVideoHandle();
+
+      if (shouldUseBuiltInVideoAudio && activeHandle) {
+        // Stop any external voice synth & inactive video handle so there is NEVER double audio!
         hebrewVoice.stopSpeaking();
+        if (activeHandle === pipAvatarHandleRef.current) {
+          avatarHandleRef.current?.stopCelebrationVideo();
+        } else {
+          pipAvatarHandleRef.current?.stopCelebrationVideo();
+        }
+
         setIsCelebrating(true);
         showBubbleTemporarily(phrase, 16_000);
 
-        void avatarHandleRef.current
+        void activeHandle
           .playCelebrationVideo({
             muted: soundMutedRef.current,
             onSpeakingStart: () => setIsTamarSpeaking(true),
@@ -221,7 +267,6 @@ export function App() {
             if (videoResult.started) {
               return;
             }
-            // Graceful fallback to hebrewVoice if video failed to load or play
             celebrationTimeoutRef.current = window.setTimeout(() => {
               setIsCelebrating(false);
             }, CELEBRATION_DURATION_MS);
@@ -271,7 +316,7 @@ export function App() {
           showBubbleTemporarily(result.phrase, CELEBRATION_DURATION_MS + 1400);
         });
     },
-    [showBubbleTemporarily],
+    [getActiveVideoHandle, showBubbleTemporarily],
   );
 
   const handleSessionComplete = useCallback(
@@ -309,6 +354,139 @@ export function App() {
   const voiceListener = useVoiceListener(handleMicAudioSample);
   const fullscreen = useFullscreenMode();
 
+  const companionMood: CompanionMood = useMemo(() => {
+    if (isCelebrating) {
+      return 'celebrating';
+    }
+    if (voiceListener.isListening && voiceListener.isUserSpeaking) {
+      return 'listening';
+    }
+    if (timer.status === 'running') {
+      return 'studying';
+    }
+    if (voiceListener.isListening) {
+      return 'listening';
+    }
+    return 'idle';
+  }, [isCelebrating, voiceListener.isListening, voiceListener.isUserSpeaking, timer.status]);
+
+  const spokenCompanionName = useMemo(
+    () => cleanCompanionName(activeAvatar.name),
+    [activeAvatar.name],
+  );
+
+  const displayedCompletedHours = Math.max(timer.totalCompletedHours, timer.sessionCompletedHours);
+  const isTimerRunning = timer.status === 'running';
+  const isTimerPaused = timer.status === 'paused';
+
+  const handleStart = useCallback(() => {
+    hebrewVoice.unlockAudio();
+    getActiveVideoHandle()?.primeCelebrationVideo();
+    if (keepAwakeEnabled) {
+      wakeLock.activateFromGesture();
+    }
+    timer.start();
+    showBubbleTemporarily('יצאנו לדרך! אני לומדת איתך — אעודד אותך בכל שעה.', 4200);
+  }, [getActiveVideoHandle, keepAwakeEnabled, wakeLock, timer, showBubbleTemporarily]);
+
+  const handleResume = useCallback(() => {
+    hebrewVoice.unlockAudio();
+    getActiveVideoHandle()?.primeCelebrationVideo();
+    if (keepAwakeEnabled) {
+      wakeLock.activateFromGesture();
+    }
+    timer.resume();
+    showBubbleTemporarily('ממשיכים! את הקצב הזה אני אוהבת.', 3400);
+  }, [getActiveVideoHandle, keepAwakeEnabled, wakeLock, timer, showBubbleTemporarily]);
+
+  const handlePause = useCallback(() => {
+    timer.pause();
+    wakeLock.deactivate();
+  }, [timer, wakeLock]);
+
+  const handlePrimaryTimerAction = useCallback(() => {
+    if (isTimerRunning) {
+      handlePause();
+    } else if (isTimerPaused) {
+      handleResume();
+    } else {
+      handleStart();
+    }
+  }, [isTimerRunning, isTimerPaused, handlePause, handleResume, handleStart]);
+
+  const getMainMediaElements = useCallback(() => {
+    return (
+      avatarHandleRef.current?.getMediaElements() ?? {
+        idleVideo: null,
+        celebratingVideo: null,
+        isCelebrationVideoActive: false,
+      }
+    );
+  }, []);
+
+  const handleBeforePipOpen = useCallback(() => {
+    if (fullscreen.isFullscreen) {
+      fullscreen.exitFullscreen();
+    }
+  }, [fullscreen]);
+
+  const pip = usePictureInPicture({
+    autoPipEnabled,
+    isTimerRunning,
+    isMicActive: voiceListener.isListening,
+    snapshot: {
+      companionName: spokenCompanionName,
+      mood: companionMood,
+      timerStatus: timer.status,
+      remainingMs: timer.remainingMs,
+      progress: timer.progress,
+      completedHours: displayedCompletedHours,
+      speechBubbleText: showDefaultGreeting ? null : customBubbleText,
+      isMicActive: voiceListener.isListening,
+      isUserSpeaking: voiceListener.isUserSpeaking,
+      activeAvatar,
+      getMediaElements: getMainMediaElements,
+    },
+    onBeforeOpen: handleBeforePipOpen,
+    onTimerPlayAction: () => {
+      if (timer.status === 'paused') {
+        handleResume();
+      } else if (timer.status !== 'running') {
+        handleStart();
+      }
+    },
+    onTimerPauseAction: () => {
+      if (timer.status === 'running') {
+        handlePause();
+      }
+    },
+  });
+
+  const isDocumentPipOpen = pip.mode === 'document';
+
+  useEffect(() => {
+    const prevOpen = isDocumentPipOpenRef.current;
+    isDocumentPipOpenRef.current = isDocumentPipOpen;
+
+    if (prevOpen === isDocumentPipOpen) {
+      return;
+    }
+
+    // Transitioning between main tab and Document PiP unmounts/stops the previous video surface
+    // without invoking onEnded — clean up celebration & speaking state so neither view gets stuck.
+    avatarHandleRef.current?.stopCelebrationVideo();
+    pipAvatarHandleRef.current?.stopCelebrationVideo();
+    hebrewVoice.stopSpeaking();
+
+    if (celebrationTimeoutRef.current) {
+      window.clearTimeout(celebrationTimeoutRef.current);
+      celebrationTimeoutRef.current = 0;
+    }
+    setIsCelebrating(false);
+    setIsTamarSpeaking(false);
+    setSpeakingLevel(0);
+  }, [isDocumentPipOpen]);
+
   useEffect(() => {
     return () => {
       if (celebrationTimeoutRef.current) {
@@ -321,37 +499,12 @@ export function App() {
     };
   }, []);
 
-  // User-gesture-coupled controls (critical for iOS Safari audio + celebration video + Wake Lock unlock)
-  const handleStart = useCallback(() => {
-    hebrewVoice.unlockAudio();
-    avatarHandleRef.current?.primeCelebrationVideo();
-    if (keepAwakeEnabled) {
-      wakeLock.activateFromGesture();
-    }
-    timer.start();
-    showBubbleTemporarily('יצאנו לדרך! אני לומדת איתך — אעודד אותך בכל שעה.', 4200);
-  }, [keepAwakeEnabled, wakeLock, timer, showBubbleTemporarily]);
-
-  const handleResume = useCallback(() => {
-    hebrewVoice.unlockAudio();
-    avatarHandleRef.current?.primeCelebrationVideo();
-    if (keepAwakeEnabled) {
-      wakeLock.activateFromGesture();
-    }
-    timer.resume();
-    showBubbleTemporarily('ממשיכים! את הקצב הזה אני אוהבת.', 3400);
-  }, [keepAwakeEnabled, wakeLock, timer, showBubbleTemporarily]);
-
-  const handlePause = useCallback(() => {
-    timer.pause();
-    wakeLock.deactivate();
-  }, [timer, wakeLock]);
-
   const handleReset = useCallback(() => {
     timer.reset();
     wakeLock.deactivate();
     hebrewVoice.stopSpeaking();
     avatarHandleRef.current?.stopCelebrationVideo();
+    pipAvatarHandleRef.current?.stopCelebrationVideo();
     if (celebrationTimeoutRef.current) {
       window.clearTimeout(celebrationTimeoutRef.current);
       celebrationTimeoutRef.current = 0;
@@ -374,6 +527,14 @@ export function App() {
     });
   }, [timer.status, wakeLock]);
 
+  const handleToggleAutoPip = useCallback(() => {
+    setAutoPipEnabled((prev) => {
+      const next = !prev;
+      saveStoredAutoPip(next);
+      return next;
+    });
+  }, []);
+
   const handleToggleSound = useCallback(() => {
     setSoundMuted((prev) => {
       const next = !prev;
@@ -389,8 +550,6 @@ export function App() {
   }, []);
 
   const handleTestHourlyPraise = useCallback(() => {
-    // Unlock audio context synchronously, then start celebration directly inside user tap
-    // (for video companion, playCelebrationVideo() plays unmuted immediately inside this gesture!)
     hebrewVoice.unlockAudio();
     triggerEncouragement({
       hourNumber: Math.max(1, timer.sessionCompletedHours + 1),
@@ -402,7 +561,7 @@ export function App() {
 
   const handleToggleDemoMode = useCallback(() => {
     hebrewVoice.unlockAudio();
-    avatarHandleRef.current?.primeCelebrationVideo();
+    getActiveVideoHandle()?.primeCelebrationVideo();
     setDemoMode((prev) => {
       const next = !prev;
       showBubbleTemporarily(
@@ -413,12 +572,13 @@ export function App() {
       );
       return next;
     });
-  }, [showBubbleTemporarily]);
+  }, [getActiveVideoHandle, showBubbleTemporarily]);
 
   const handleSelectAvatar = useCallback(
     (avatarId: string) => {
       hebrewVoice.stopSpeaking();
       avatarHandleRef.current?.stopCelebrationVideo();
+      pipAvatarHandleRef.current?.stopCelebrationVideo();
       if (celebrationTimeoutRef.current) {
         window.clearTimeout(celebrationTimeoutRef.current);
         celebrationTimeoutRef.current = 0;
@@ -438,57 +598,33 @@ export function App() {
     [manifest.avatars, showBubbleTemporarily],
   );
 
-  const companionMood: CompanionMood = useMemo(() => {
-    if (isCelebrating) {
-      return 'celebrating';
-    }
-    if (voiceListener.isListening && voiceListener.isUserSpeaking) {
-      return 'listening';
-    }
-    if (timer.status === 'running') {
-      return 'studying';
-    }
-    if (voiceListener.isListening) {
-      return 'listening';
-    }
-    return 'idle';
-  }, [isCelebrating, voiceListener.isListening, voiceListener.isUserSpeaking, timer.status]);
-
   const speechBubbleText = useMemo(() => {
     if (!showDefaultGreeting) {
       return customBubbleText;
     }
-    // Keep fullscreen video 90%+ unobstructed until she actively speaks/celebrates
     if (fullscreen.isFullscreen) {
       return null;
     }
     if (!manifestLoaded) {
       return 'מוכנה ללמוד איתך — לחץ "התחל" ונצא לדרך.';
     }
-    const spokenName = cleanCompanionName(activeAvatar.name);
-    return `היי! אני ${spokenName}. מוכנה ללמוד איתך — לחץ "התחל" ונצא לדרך.`;
+    return `היי! אני ${spokenCompanionName}. מוכנה ללמוד איתך — לחץ "התחל" ונצא לדרך.`;
   }, [
     showDefaultGreeting,
     customBubbleText,
     fullscreen.isFullscreen,
     manifestLoaded,
-    activeAvatar.name,
+    spokenCompanionName,
   ]);
 
-  const reactiveAudioLevel = Math.max(voiceListener.audioLevel, speakingLevel);
-  const displayedCompletedHours = Math.max(timer.totalCompletedHours, timer.sessionCompletedHours);
-  const isTimerRunning = timer.status === 'running';
-  const isTimerPaused = timer.status === 'paused';
-
-  const handleFullscreenPrimaryTimerAction = useCallback(() => {
-    if (isTimerRunning) {
-      handlePause();
-    } else if (isTimerPaused) {
-      handleResume();
-    } else {
-      handleStart();
+  const pipSpeechBubbleText = useMemo(() => {
+    if (showDefaultGreeting) {
+      return null;
     }
-  }, [isTimerRunning, isTimerPaused, handlePause, handleResume, handleStart]);
+    return customBubbleText;
+  }, [showDefaultGreeting, customBubbleText]);
+
+  const reactiveAudioLevel = Math.max(voiceListener.audioLevel, speakingLevel);
 
   return (
     <div className={`app-shell ${fullscreen.isFullscreen ? 'is-fullscreen-mode' : ''}`}>
@@ -557,6 +693,18 @@ export function App() {
             soundMuted={soundMuted}
             isFullscreen={fullscreen.isFullscreen}
             onToggleFullscreen={fullscreen.toggleFullscreen}
+            isDocumentPipOpen={isDocumentPipOpen}
+            isPipOpen={pip.isOpen}
+            pipSupported={pip.isSupported}
+            autoPipEnabled={autoPipEnabled}
+            autoPipSupported={pip.isAutoPipSupported}
+            pipError={pip.error}
+            onTogglePip={() => {
+              hebrewVoice.unlockAudio();
+              void pip.togglePip();
+            }}
+            onReturnFromPip={pip.returnToTab}
+            onToggleAutoPip={handleToggleAutoPip}
             isMicActive={voiceListener.isListening}
             isUserSpeaking={voiceListener.isUserSpeaking}
             isTamarSpeaking={isTamarSpeaking}
@@ -606,20 +754,37 @@ export function App() {
               <span>יציאה</span>
             </button>
 
-            <button
-              type="button"
-              className={`fullscreen-wake-dot-btn ${wakeLock.isActive ? 'is-active' : ''}`}
-              onClick={handleToggleKeepAwake}
-              aria-pressed={keepAwakeEnabled}
-              aria-label={wakeLock.statusLabel}
-              title={wakeLock.detailLabel}
-            >
-              {keepAwakeEnabled ? (
-                <SunMedium size={15} aria-hidden="true" />
-              ) : (
-                <MoonStar size={15} aria-hidden="true" />
+            <div className="fullscreen-top-end-actions">
+              {pip.isSupported && (
+                <button
+                  type="button"
+                  className="fullscreen-wake-dot-btn"
+                  onClick={() => {
+                    hebrewVoice.unlockAudio();
+                    void pip.openPip();
+                  }}
+                  aria-label="חלון צף"
+                  title="פתיחה בחלון צף (מעל כל החלונות)"
+                >
+                  <PictureInPicture2 size={15} aria-hidden="true" />
+                </button>
               )}
-            </button>
+
+              <button
+                type="button"
+                className={`fullscreen-wake-dot-btn ${wakeLock.isActive ? 'is-active' : ''}`}
+                onClick={handleToggleKeepAwake}
+                aria-pressed={keepAwakeEnabled}
+                aria-label={wakeLock.statusLabel}
+                title={wakeLock.detailLabel}
+              >
+                {keepAwakeEnabled ? (
+                  <SunMedium size={15} aria-hidden="true" />
+                ) : (
+                  <MoonStar size={15} aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="fullscreen-bottom-pill" role="region" aria-label="שליטה בטיימר במסך מלא">
@@ -635,7 +800,7 @@ export function App() {
               <button
                 type="button"
                 className={`fullscreen-pill-primary ${isTimerRunning ? 'is-running' : ''}`}
-                onClick={handleFullscreenPrimaryTimerAction}
+                onClick={handlePrimaryTimerAction}
                 aria-label={isTimerRunning ? 'השהה' : isTimerPaused ? 'המשך' : 'התחל'}
               >
                 {isTimerRunning ? (
@@ -702,6 +867,38 @@ export function App() {
           </div>
         </>
       )}
+
+      {/* Tier 1 Google Meet-style Document Picture-in-Picture React Portal */}
+      {isDocumentPipOpen &&
+        pip.pipPortalContainer &&
+        createPortal(
+          <FloatingCompanionPip
+            ref={pipAvatarHandleRef}
+            companionName={spokenCompanionName}
+            mood={companionMood}
+            activeAvatar={activeAvatar}
+            audioLevel={reactiveAudioLevel}
+            timerStatus={timer.status}
+            remainingMs={timer.remainingMs}
+            progress={timer.progress}
+            completedHours={displayedCompletedHours}
+            soundMuted={soundMuted}
+            isMicActive={voiceListener.isListening}
+            isUserSpeaking={voiceListener.isUserSpeaking}
+            isTamarSpeaking={isTamarSpeaking}
+            micSupported={voiceListener.isSupported}
+            speechBubbleText={pipSpeechBubbleText}
+            onReturnToTab={pip.returnToTab}
+            onPrimaryTimerAction={handlePrimaryTimerAction}
+            onTestHourlyPraise={handleTestHourlyPraise}
+            onToggleMic={() => {
+              hebrewVoice.unlockAudio();
+              void voiceListener.toggleListening();
+            }}
+            onToggleSound={handleToggleSound}
+          />,
+          pip.pipPortalContainer,
+        )}
     </div>
   );
 }

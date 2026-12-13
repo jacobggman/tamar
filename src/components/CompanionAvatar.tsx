@@ -7,7 +7,17 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Maximize2, Mic, MicOff, Sparkles, Video, Volume2, VolumeX } from 'lucide-react';
+import {
+  Maximize2,
+  Mic,
+  MicOff,
+  PictureInPicture2,
+  RotateCcw,
+  Sparkles,
+  Video,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { preloadImage } from '../services/assetManifest';
 import type { AvatarPreset, CompanionMood } from '../types/companion';
 
@@ -40,6 +50,14 @@ export interface CompanionAvatarHandle {
    * Stops any active celebrating video cleanly and fades back to idle video.
    */
   stopCelebrationVideo: () => void;
+  /**
+   * Returns live video element refs so Canvas/Native PiP fallback tiers can composite or pop them out.
+   */
+  getMediaElements: () => {
+    idleVideo: HTMLVideoElement | null;
+    celebratingVideo: HTMLVideoElement | null;
+    isCelebrationVideoActive: boolean;
+  };
 }
 
 export interface CompanionAvatarProps {
@@ -51,6 +69,15 @@ export interface CompanionAvatarProps {
   soundMuted: boolean;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  isDocumentPipOpen: boolean;
+  isPipOpen: boolean;
+  pipSupported: boolean;
+  autoPipEnabled: boolean;
+  autoPipSupported: boolean;
+  pipError: string | null;
+  onTogglePip: () => void;
+  onReturnFromPip: () => void;
+  onToggleAutoPip: () => void;
   isMicActive: boolean;
   isUserSpeaking: boolean;
   isTamarSpeaking: boolean;
@@ -239,6 +266,15 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
       soundMuted,
       isFullscreen,
       onToggleFullscreen,
+      isDocumentPipOpen,
+      isPipOpen,
+      pipSupported,
+      autoPipEnabled,
+      autoPipSupported,
+      pipError,
+      onTogglePip,
+      onReturnFromPip,
+      onToggleAutoPip,
       isMicActive,
       isUserSpeaking,
       isTamarSpeaking,
@@ -448,14 +484,24 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
       ],
     );
 
+    const getMediaElements = useCallback(
+      () => ({
+        idleVideo: idleVideoRef.current,
+        celebratingVideo: celebratingVideoRef.current,
+        isCelebrationVideoActive: celebrationActiveRef.current,
+      }),
+      [],
+    );
+
     useImperativeHandle(
       ref,
       () => ({
         primeCelebrationVideo,
         playCelebrationVideo,
         stopCelebrationVideo,
+        getMediaElements,
       }),
-      [primeCelebrationVideo, playCelebrationVideo, stopCelebrationVideo],
+      [primeCelebrationVideo, playCelebrationVideo, stopCelebrationVideo, getMediaElements],
     );
 
     // Sync top-bar mute toggle live with an actively playing celebration video
@@ -476,9 +522,9 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
       }
     }, [isVideoMode, finishCelebrationPlayback]);
 
-    // Ensure idle video plays smoothly whenever video mode becomes active
+    // Ensure idle video plays smoothly whenever video mode becomes active (and not in Document PiP)
     useEffect(() => {
-      if (!isVideoMode) {
+      if (!isVideoMode || isDocumentPipOpen) {
         return;
       }
       const idleVideo = idleVideoRef.current;
@@ -487,7 +533,7 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
         idleVideo.loop = true;
         void idleVideo.play().catch(() => undefined);
       }
-    }, [isVideoMode, activeAvatar.idleVideo]);
+    }, [isVideoMode, isDocumentPipOpen, activeAvatar.idleVideo]);
 
     // Clean up timers on unmount
     useEffect(() => {
@@ -641,7 +687,36 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
           {/* Lifelike animated wrapper (for video avatars, subtle glow only so real motion shines) */}
           <div className={`avatar-motion-shell ${isVideoMode ? 'is-video-shell' : ''}`}>
             <div className="avatar-frame">
-              {isVideoMode ? (
+              {isDocumentPipOpen ? (
+                <div className="pip-placeholder-card" role="status" aria-live="polite">
+                  {activeAvatar.poster && (
+                    <img
+                      src={activeAvatar.poster}
+                      alt=""
+                      aria-hidden="true"
+                      className="pip-placeholder-bg"
+                    />
+                  )}
+                  <div className="pip-placeholder-scrim" aria-hidden="true" />
+                  <div className="pip-placeholder-content">
+                    <span className="pip-placeholder-icon" aria-hidden="true">
+                      <PictureInPicture2 size={22} />
+                    </span>
+                    <p className="pip-placeholder-title">{companionName} מוצגת כעת בחלון צף</p>
+                    <p className="pip-placeholder-sub">
+                      אפשר לעבור ללשונית אחרת או למזער — היא נשארת מעל הכל
+                    </p>
+                    <button
+                      type="button"
+                      className="pip-placeholder-return-btn"
+                      onClick={onReturnFromPip}
+                    >
+                      <RotateCcw size={15} aria-hidden="true" />
+                      <span>החזר לכאן</span>
+                    </button>
+                  </div>
+                </div>
+              ) : isVideoMode ? (
                 <>
                   {/* Instant poster image layer underneath while video buffers frame 0 */}
                   {activeAvatar.poster && (
@@ -654,7 +729,7 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
                     />
                   )}
 
-                  {/* Base continuous silent idle/listening loop */}
+                  {/* Base continuous silent idle/listening loop (no disablePictureInPicture for iOS Tier 3 fallback) */}
                   {activeAvatar.idleVideo && (
                     <video
                       ref={idleVideoRef}
@@ -666,7 +741,6 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
                       loop
                       autoPlay
                       preload="auto"
-                      disablePictureInPicture
                       aria-label={`${companionName} לומדת ומקשיבה איתך`}
                     />
                   )}
@@ -682,7 +756,6 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
                       poster={activeAvatar.poster || undefined}
                       playsInline
                       preload="auto"
-                      disablePictureInPicture
                       onEnded={() => finishCelebrationPlayback(true)}
                       onError={() => finishCelebrationPlayback(true)}
                       aria-label={`${companionName} מעודדת אותך: עברנו שעה, ממשיכים הלאה`}
@@ -770,18 +843,40 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
             </div>
           </div>
 
-          {/* Prominent translucent fullscreen button directly on the video/avatar frame corner */}
-          {!isFullscreen && (
-            <button
-              type="button"
-              className={`avatar-fullscreen-btn ${isVideoMode ? 'is-video-pill' : ''}`}
-              onClick={onToggleFullscreen}
-              aria-label="מסך מלא"
-              title="מסך מלא"
-            >
-              <Maximize2 size={15} aria-hidden="true" />
-              {isVideoMode && <span>מסך מלא</span>}
-            </button>
+          {/* Prominent translucent Fullscreen & Floating PiP buttons right on the video/avatar corner */}
+          {!isFullscreen && !isDocumentPipOpen && (
+            <div className={`avatar-corner-actions ${isVideoMode ? 'is-video-corner' : ''}`}>
+              <button
+                type="button"
+                className={`avatar-fullscreen-btn ${isVideoMode ? 'is-video-pill' : ''}`}
+                onClick={onToggleFullscreen}
+                aria-label="מסך מלא"
+                title="מסך מלא"
+              >
+                <Maximize2 size={15} aria-hidden="true" />
+                {isVideoMode && <span>מסך מלא</span>}
+              </button>
+
+              {pipSupported && (
+                <button
+                  type="button"
+                  className={`avatar-fullscreen-btn avatar-pip-btn ${
+                    isVideoMode ? 'is-video-pill' : ''
+                  } ${isPipOpen ? 'is-active' : ''}`}
+                  onClick={onTogglePip}
+                  aria-pressed={isPipOpen}
+                  aria-label={isPipOpen ? 'סגור חלון צף' : 'חלון צף'}
+                  title={
+                    isPipOpen
+                      ? 'סגור חלון צף'
+                      : 'חלון צף — נשאר מעל הכל במעבר טאב או מזעור (כמו Google Meet)'
+                  }
+                >
+                  <PictureInPicture2 size={15} aria-hidden="true" />
+                  {isVideoMode && <span>{isPipOpen ? 'צף פעיל' : 'חלון צף'}</span>}
+                </button>
+              )}
+            </div>
           )}
 
           {/* Status badge anchored below the frame */}
@@ -893,6 +988,23 @@ export const CompanionAvatar = forwardRef<CompanionAvatarHandle, CompanionAvatar
           {micError && (
             <p className="listener-error" role="alert">
               {micError}
+            </p>
+          )}
+
+          {pipSupported && autoPipSupported && (
+            <label
+              className="auto-pip-toggle"
+              title="במעבר ללשונית אחרת או מזעור הדפדפן, החלון הצף יישאר מעל הכל (כמו ב-Google Meet). שים לב: סגירת הטאב לגמרי סוגרת גם את החלון הצף."
+            >
+              <input type="checkbox" checked={autoPipEnabled} onChange={onToggleAutoPip} />
+              <span className="demo-switch" aria-hidden="true" />
+              <span className="auto-pip-text">חלון צף אוטומטי במעבר טאב</span>
+            </label>
+          )}
+
+          {pipError && (
+            <p className="listener-error" role="alert">
+              {pipError}
             </p>
           )}
         </div>

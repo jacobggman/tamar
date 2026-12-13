@@ -19,8 +19,10 @@ export const EMPTY_MANIFEST: AssetManifest = {
 };
 
 /**
- * Resolves a manifest asset path cleanly for both local dev and GitHub Pages subpaths
- * (e.g., `https://user.github.io/tamar/` with `base: './'`).
+ * Resolves a manifest asset path cleanly into an absolute URL anchored to `document.baseURI`
+ * (or `./` during non-DOM contexts). Returning an absolute URL guarantees assets load reliably
+ * on GitHub Pages subpaths (`https://user.github.io/tamar/`) AND inside `about:blank` Document
+ * Picture-in-Picture portal windows!
  */
 export function resolveAssetUrl(rawPath: string | null | undefined): string | null {
   if (!rawPath || typeof rawPath !== 'string') {
@@ -37,7 +39,17 @@ export function resolveAssetUrl(rawPath: string | null | undefined): string | nu
   }
 
   const cleaned = trimmed.replace(/^\/+/, '').replace(/^\.\//, '');
-  return `./${cleaned}`;
+  const relative = `./${cleaned}`;
+
+  if (typeof document !== 'undefined' && document.baseURI) {
+    try {
+      return new URL(relative, document.baseURI).href;
+    } catch {
+      return relative;
+    }
+  }
+
+  return relative;
 }
 
 function sanitizeAspectRatio(raw: unknown): string | undefined {

@@ -651,12 +651,23 @@ input:focus-visible {
   background: rgba(34, 24, 58, 0.96);
 }
 
-/* Prominent translucent fullscreen pill button right on the video/avatar corner */
-.avatar-fullscreen-btn {
+/* Prominent translucent Fullscreen & Floating PiP buttons right on the video/avatar corner */
+.avatar-corner-actions {
   position: absolute;
-  top: 6px;
-  left: 6px;
+  top: 4px;
+  left: 4px;
   z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.avatar-corner-actions.is-video-corner {
+  top: 10px;
+  left: 10px;
+}
+
+.avatar-fullscreen-btn {
   min-width: 40px;
   height: 40px;
   padding: 0;
@@ -664,12 +675,13 @@ input:focus-visible {
   border: 1px solid rgba(255, 236, 209, 0.28);
   background: rgba(9, 13, 31, 0.68);
   color: var(--text-primary);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
+  white-space: nowrap;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
@@ -677,10 +689,8 @@ input:focus-visible {
 }
 
 .avatar-fullscreen-btn.is-video-pill {
-  top: 10px;
-  left: 10px;
   height: 36px;
-  padding: 0 11px;
+  padding: 0 10px;
   border-radius: var(--radius-pill);
 }
 
@@ -692,6 +702,105 @@ input:focus-visible {
 
 .avatar-fullscreen-btn:active {
   transform: scale(0.95);
+}
+
+.avatar-pip-btn.is-active {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fef3c7;
+}
+
+/* Main-tab calm placeholder card while Document PiP holds the live video */
+.pip-placeholder-card {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: inherit;
+  background: radial-gradient(circle at 50% 35%, #202854 0%, #0d1229 100%);
+}
+
+.pip-placeholder-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 22%;
+  filter: blur(14px) saturate(0.85);
+  transform: scale(1.12);
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.pip-placeholder-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 14, 34, 0.56) 0%, rgba(10, 14, 34, 0.76) 100%);
+  pointer-events: none;
+}
+
+.pip-placeholder-content {
+  position: relative;
+  z-index: 2;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.pip-placeholder-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: rgba(251, 191, 36, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.44);
+  color: #fde68a;
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
+}
+
+.pip-placeholder-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pip-placeholder-sub {
+  margin: 0;
+  max-width: 245px;
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: var(--text-secondary);
+}
+
+.pip-placeholder-return-btn {
+  margin-top: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  background: rgba(251, 191, 36, 0.18);
+  color: #fef3c7;
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 150ms ease, transform 120ms ease;
+}
+
+.pip-placeholder-return-btn:hover {
+  background: rgba(251, 191, 36, 0.28);
+}
+
+.pip-placeholder-return-btn:active {
+  transform: scale(0.96);
 }
 
 /* Photorealistic Portrait Circular Frame */
@@ -1122,6 +1231,54 @@ input:focus-visible {
   color: #fecdd3;
   font-size: 0.8rem;
   line-height: 1.35;
+}
+
+.auto-pip-toggle {
+  margin-top: 2px;
+  min-height: 38px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 236, 209, 0.11);
+  background: rgba(255, 255, 255, 0.035);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.auto-pip-toggle:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.auto-pip-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.auto-pip-toggle input:checked + .demo-switch {
+  background: rgba(249, 115, 22, 0.34);
+  border-color: rgba(251, 191, 36, 0.65);
+}
+
+.auto-pip-toggle input:checked + .demo-switch::after {
+  transform: translateX(-16px);
+  background: var(--accent-amber);
+}
+
+.auto-pip-toggle input:focus-visible + .demo-switch {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+.auto-pip-text {
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 /* ===========================
@@ -1945,6 +2102,12 @@ input:focus-visible {
   transform: scale(0.96);
 }
 
+.fullscreen-top-end-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .fullscreen-wake-dot-btn {
   width: 40px;
   height: 40px;
@@ -2079,6 +2242,407 @@ input:focus-visible {
   background: rgba(251, 113, 133, 0.2);
   border-color: rgba(251, 113, 133, 0.45);
   color: #fecdd3;
+}
+
+/* ===========================
+   Google Meet-Style Document Picture-in-Picture Floating Window
+   (100vw × 100vh, zero scrollbars, responsive from 280x360 to 440x620+)
+   =========================== */
+
+body.tamar-pip-body {
+  margin: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: radial-gradient(circle at 70% 10%, #1d224b 0%, #0b0f24 62%, #070a18 100%);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+}
+
+.pip-portal-root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.pip-shell {
+  --audio-level: 0;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.pip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pip-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+}
+
+.pip-mood-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--accent-amber);
+  box-shadow: 0 0 8px var(--accent-amber);
+}
+
+.pip-mood-dot.mood-studying {
+  background: var(--accent-emerald);
+  box-shadow: 0 0 8px var(--accent-emerald);
+}
+
+.pip-mood-dot.mood-listening {
+  background: var(--accent-sky);
+  box-shadow: 0 0 10px var(--accent-sky);
+}
+
+.pip-name {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.pip-mood-text {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pip-return-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 236, 209, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.pip-return-btn:hover {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+}
+
+/* Live video / portrait companion stage inside PiP */
+.pip-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1.5px solid rgba(253, 230, 138, 0.24);
+  background: #0b0f24;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  transition: border-color 240ms ease, box-shadow 240ms ease;
+}
+
+.pip-stage.mood-listening,
+.pip-stage.user-speaking {
+  border-color: rgba(56, 189, 248, 0.68);
+}
+
+.pip-stage.mood-celebrating {
+  border-color: rgba(251, 191, 36, 0.85);
+}
+
+.pip-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 48.5% 22%;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pip-poster {
+  z-index: 1;
+}
+
+.pip-video-idle {
+  z-index: 2;
+}
+
+.pip-video-celebrating {
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pip-video-celebrating.is-active {
+  opacity: 1;
+}
+
+.pip-photo-layer {
+  opacity: 0;
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pip-photo-layer.is-active {
+  opacity: 1;
+}
+
+.pip-stage-glow {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 calc(14px + var(--audio-level) * 38px) rgba(251, 191, 36, 0.34);
+  opacity: calc(0.25 + var(--audio-level) * 0.75);
+  transition: opacity 100ms linear;
+}
+
+.pip-stage.mood-listening .pip-stage-glow,
+.pip-stage.user-speaking .pip-stage-glow {
+  box-shadow: inset 0 0 calc(16px + var(--audio-level) * 42px) rgba(56, 189, 248, 0.56);
+}
+
+.pip-speech-bubble {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 5;
+  padding: 7px 11px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 236, 209, 0.22);
+  background: rgba(9, 13, 31, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  animation: bubble-pop 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pip-speech-bubble.is-celebrating {
+  border-color: rgba(251, 191, 36, 0.62);
+  background: linear-gradient(135deg, rgba(61, 35, 16, 0.92), rgba(27, 22, 54, 0.94));
+  color: #fef3c7;
+}
+
+/* Interactive Countdown & Control Deck */
+.pip-deck {
+  flex-shrink: 0;
+  padding: 10px;
+  border-radius: 18px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(18, 24, 52, 0.84);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pip-clock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pip-clock {
+  font-family: var(--font-display);
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.pip-hours-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  color: #fde68a;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pip-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.pip-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #fbbf24, #f97316, #fb7185);
+  transition: width 250ms linear;
+}
+
+.pip-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pip-btn-primary {
+  flex: 1;
+  min-height: 38px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #fbbf24 0%, #f97316 55%, #fb7185 100%);
+  color: #161024;
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: filter 150ms ease, transform 120ms ease;
+}
+
+.pip-btn-primary:hover {
+  filter: brightness(1.06);
+}
+
+.pip-btn-primary:active {
+  transform: scale(0.97);
+}
+
+.pip-btn-primary.is-running {
+  background: rgba(42, 52, 98, 0.92);
+  color: var(--text-primary);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.pip-btn-chip {
+  min-height: 38px;
+  padding: 0 9px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.pip-btn-chip:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.pip-btn-chip:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.pip-btn-chip:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.pip-btn-chip.is-praise {
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+}
+
+.pip-btn-chip.is-mic-active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.56);
+  color: #e0f2fe;
+}
+
+.pip-btn-icon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary);
+  display: grid;
+  place-items: center;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.pip-btn-icon:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.pip-btn-icon:active {
+  transform: scale(0.95);
+}
+
+.pip-btn-icon.is-muted {
+  background: rgba(251, 113, 133, 0.2);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
+}
+
+/* Stay ultra-crisp if user shrinks the floating PiP window down to 280x360 */
+@media (max-width: 315px) {
+  .pip-shell {
+    padding: 8px;
+    gap: 7px;
+  }
+
+  .pip-btn-label,
+  .pip-mood-text {
+    display: none;
+  }
+
+  .pip-btn-chip {
+    width: 38px;
+    padding: 0;
+  }
+
+  .pip-clock {
+    font-size: 1.38rem;
+  }
 }
 
 /* ===========================
